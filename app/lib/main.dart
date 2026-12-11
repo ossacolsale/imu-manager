@@ -1,0 +1,312 @@
+import 'dart:io';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'assets/holdings.dart';
+import 'imu/calculations.dart';
+import 'imu/presentation.dart';
+import 'people/people.dart';
+import 'storage/db.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final support = await getApplicationSupportDirectory();
+  final root = Directory(
+    Platform.environment['IMU_DATA_DIR'] ?? p.join(support.path, 'imu-manager'),
+  );
+  runApp(ImuManager(Archive.open(root)));
+}
+
+class ImuManager extends StatelessWidget {
+  const ImuManager(this.archive, {super.key});
+  final Future<Archive> archive;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'IMU Manager',
+    debugShowCheckedModeBanner: false,
+    locale: const Locale('it'),
+    supportedLocales: const [Locale('it')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff146856)),
+      scaffoldBackgroundColor: const Color(0xfff6f8f6),
+      useMaterial3: true,
+      inputDecorationTheme: const InputDecorationTheme(
+        border: OutlineInputBorder(),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+      ),
+    ),
+    home: FutureBuilder(
+      future: archive,
+      builder: (context, snapshot) {
+        if (snapshot.hasError)
+          return Scaffold(
+            body: PageBody(
+              title: 'Archivio non disponibile',
+              child: Text(
+                snapshot.error is StateError
+                    ? (snapshot.error as StateError).message
+                    : 'Controlla che l’installazione sia completa e che la cartella dati sia accessibile.',
+              ),
+            ),
+          );
+        if (!snapshot.hasData)
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        return Home(snapshot.data!);
+      },
+    ),
+  );
+}
+
+class Home extends StatefulWidget {
+  const Home(this.archive, {super.key});
+  final Archive archive;
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  late Archive archive = widget.archive;
+  int selected = 0;
+  bool busy = false;
+  static const labels = ['Inizio', 'Persone', 'Immobili', 'Calcolo', 'Storico'];
+  static const icons = [
+    Icons.space_dashboard_outlined,
+    Icons.people_outline,
+    Icons.home_outlined,
+    Icons.calculate_outlined,
+    Icons.receipt_long_outlined,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 830;
+    final page = KeyedSubtree(
+      key: ValueKey('${archive.location.path}:$selected'),
+      child: switch (selected) {
+        1 => People(archive),
+        2 => Holdings(archive),
+        3 => Calculate(archive),
+        4 => History(archive),
+        _ => start(),
+      },
+    );
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('IMU Manager'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Archivio e backup',
+            enabled: !busy,
+            onSelected: storage,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'backup', child: Text('Esporta backup')),
+              PopupMenuItem(value: 'restore', child: Text('Ripristina backup')),
+              PopupMenuItem(value: 'rates', child: Text('Aliquota manuale')),
+            ],
+          ),
+        ],
+      ),
+      body: wide
+          ? Row(
+              children: [
+                NavigationRail(
+                  selectedIndex: selected,
+                  onDestinationSelected: select,
+                  minExtendedWidth: 168,
+                  extended: true,
+                  destinations: [
+                    for (var i = 0; i < labels.length; i++)
+                      NavigationRailDestination(
+                        icon: Icon(icons[i]),
+                        label: Text(labels[i]),
+                      ),
+                  ],
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(child: page),
+              ],
+            )
+          : page,
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: selected,
+              onDestinationSelected: select,
+              labelBehavior:
+                  NavigationDestinationLabelBehavior.onlyShowSelected,
+              destinations: [
+                for (var i = 0; i < labels.length; i++)
+                  NavigationDestination(icon: Icon(icons[i]), label: labels[i]),
+              ],
+            ),
+    );
+  }
+
+  void select(int value) {
+    if (!busy) setState(() => selected = value);
+  }
+
+  Future<void> startHolding() async {
+    try {
+      final draft = await archive.draft();
+      if (!mounted) return;
+      final saved = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => HoldingWizard(archive, draft: draft)),
+      );
+      if (saved == true && mounted) select(2);
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    }
+  }
+
+  Widget start() => PageBody(
+    title: 'La tua IMU, passo dopo passo',
+    caption:
+        'Calcoli 2025 e 2026. Persone, immobili e documenti restano sul dispositivo.',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          color: Theme.of(context).colorScheme.primaryContainer,
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.home_work_outlined,
+                  size: 38,
+                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Da dove inizi?',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: busy ? null : startHolding,
+                  icon: const Icon(Icons.add_home_outlined),
+                  label: const Text('Aggiungi un immobile'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.calculate_outlined),
+              title: const Text('Calcola l’IMU'),
+              subtitle: const Text('Per gli immobili che hai già inserito'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => select(3),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Vedi lo storico'),
+              subtitle: const Text('Calcoli, prospetti e versamenti'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => select(4),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Future<bool> confirm(String title, String message, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> storage(String action) async {
+    if (action == 'rates') {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => ManualRate(archive, 2026)),
+      );
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      if (action == 'backup') {
+        if (!await confirm(
+          'Esporta backup',
+          'Il file contiene dati personali in chiaro. Scegli una cartella privata.',
+          'Scegli cartella',
+        ))
+          return;
+        final place = await getSaveLocation(
+          suggestedName: 'imu-${civil(DateTime.now())}.imubackup',
+        );
+        if (place == null) return;
+        await File(
+          place.path,
+        ).writeAsBytes(await archive.backup(), flush: true);
+      } else {
+        final file = await openFile(
+          acceptedTypeGroups: const [
+            XTypeGroup(label: 'Backup IMU Manager', extensions: ['imubackup']),
+          ],
+        );
+        if (file == null || !mounted) return;
+        if (!await confirm(
+          'Ripristina archivio',
+          'Il backup diventerà l’archivio attivo. La copia precedente resta nella cartella dati.',
+          'Ripristina',
+        ))
+          return;
+        if (await file.length() > 100 * 1024 * 1024)
+          throw StateError('Backup troppo grande.');
+        final next = await archive.restore(await file.readAsBytes());
+        if (mounted)
+          setState(() {
+            archive = next;
+            selected = 0;
+          });
+      }
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              action == 'backup' ? 'Backup salvato.' : 'Archivio ripristinato.',
+            ),
+          ),
+        );
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+}

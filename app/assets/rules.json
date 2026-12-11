@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "id": "it.imu.2025-2026.1",
+  "years": [
+    2025,
+    2026
+  ],
+  "rules": [
+    {
+      "id": "it.741.residenza-dimora",
+      "usage": "main_home",
+      "categories": [
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/11"
+      ],
+      "multiplier": 160,
+      "uplift_percent": 5,
+      "tax_percent": 0,
+      "tributo": null,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 740-741 e 745 · https://www.cortecostituzionale.it/scheda-pronuncia/2022/209"
+    },
+    {
+      "id": "it.745.abitazione-a-disposizione",
+      "usage": "available",
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9",
+        "A/11"
+      ],
+      "multiplier": 160,
+      "uplift_percent": 5,
+      "tax_percent": 100,
+      "tributo": "3918",
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 743, 745, 754, 761"
+    },
+    {
+      "id": "it.760.canone-concordato",
+      "usage": "agreed_rent",
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ],
+      "multiplier": 160,
+      "uplift_percent": 5,
+      "tax_percent": 75,
+      "tributo": "3918",
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 743, 745, 754, 760, 761"
+    },
+    {
+      "id": "it.754.locazione-libera",
+      "usage": "free_rent",
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ],
+      "multiplier": 160,
+      "uplift_percent": 5,
+      "tax_percent": 100,
+      "tributo": "3918",
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 743, 745, 754, 761"
+    }
+  ],
+  "rates": [
+    {
+      "year": 2024,
+      "comune": "F205",
+      "usage": "available",
+      "per_100000": 1140,
+      "minimum_euros": 12,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "usage": "agreed_rent",
+      "per_100000": 730,
+      "minimum_euros": 12,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "usage": "free_rent",
+      "per_100000": 1040,
+      "minimum_euros": 12,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "usage": "available",
+      "per_100000": 1140,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "usage": "agreed_rent",
+      "per_100000": 730,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "usage": "free_rent",
+      "per_100000": 1040,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "usage": "available",
+      "per_100000": 1140,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "usage": "agreed_rent",
+      "per_100000": 730,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "usage": "free_rent",
+      "per_100000": 1040,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+    }
+  ],
+  "rounding_source": "https://www.normattiva.it/eli/stato/LEGGE/2006/12/27/296/CONSOLIDATED · comma 166",
+  "installments_source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 762 e 767"
+}

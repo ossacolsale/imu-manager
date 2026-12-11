@@ -1,0 +1,7 @@
+/target/
+/app/.dart_tool/
+/app/.flutter-plugins-dependencies
+/app/build/
+/app/linux/flutter/ephemeral/
+*.sqlite*
+/app/flutter_*.log

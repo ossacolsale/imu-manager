@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mode="${1:-run}"
+if [[ "$mode" != run && "$mode" != build ]]; then
+  echo "Uso: ./imu [run|build]" >&2
+  exit 2
+fi
+cargo build --locked --release -p imu-ffi
+cd app
+flutter build linux --release
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "Architettura Linux non supportata" >&2; exit 2 ;;
+esac
+bundle="build/linux/$arch/release/bundle"
+[[ "$mode" == build ]] || exec "$bundle/imu_manager"

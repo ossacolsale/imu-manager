@@ -1,10 +1,14 @@
 # Lavorare su IMU Manager
 
-La fonte delle decisioni di progetto è [docs/SPECIFICATION.md](docs/SPECIFICATION.md). Parti dal primo incremento incompleto della sequenza operativa compatibile con l'incarico. Crea directory e dipendenze solo quando servono a quell'incremento.
+La [specifica](docs/SPECIFICATION.md) definisce l'architettura e i requisiti. Il [README](README.md) descrive avvio e verifiche riproducibili. La [copertura](docs/COVERAGE.md) documenta i casi fiscali e i limiti correnti.
 
-- Ispeziona stato Git, modifiche locali e chiamanti prima di intervenire. Mantieni le modifiche circoscritte e conserva il lavoro altrui. Chiedi prima di operazioni distruttive, modifiche a dati reali o ampliamenti sostanziali. Commit, push e distribuzione richiedono autorizzazione.
-- Mantieni la fiscalità in Rust puro. Una regola nuova richiede fonte puntuale, ambito temporale e territoriale, traccia e casi di confine. Una fattispecie incerta deve produrre un blocco visibile fino all'output F24.
-- Conserva la riproducibilità dei calcoli salvati. Per modifiche a schema, pacchetti o protocollo verifica esplicitamente dati precedenti e gestione di versioni incompatibili.
-- Usa esclusivamente dati sintetici per esempi, segnalazioni e fixture. Mantieni i dati personali sul dispositivo, inclusi log, PDF, backup e diagnostica.
-- Esegui prima le verifiche economiche pertinenti, poi quelle necessarie per il rischio della modifica. Per un aggiornamento documentale controlla coerenza, riferimenti e diff. Evita modifiche o campagne estranee all'incarico.
-- Comunica in italiano. Riporta risultato verificato, limiti residui e azioni richieste. Aggiorna la specifica insieme a ogni decisione che ne cambi i contratti.
+- Ispeziona stato Git, modifiche locali e chiamanti prima di intervenire. Parti da ricerche mirate ed estendi l'indagine quando serve. Preserva le modifiche altrui e riusa i contratti esistenti.
+- Completa una funzionalità verticale alla volta. Scegli la soluzione completa più semplice. Introduci dipendenze, astrazioni e automazione per esigenze attuali. Conserva compatibilità, invarianti e riproducibilità.
+- Mantieni la fiscalità in Rust puro. Una regola richiede fonte puntuale, ambito, traccia e casi di confine. Un caso ignoto o non verificato impedisce l'emissione di F24 pagabili.
+- Proteggi dati e segreti. Usa dati sintetici per prove e segnalazioni. Mantieni sul dispositivo anagrafiche, PDF, backup e diagnostica.
+- Scegli le verifiche proporzionate al rischio. Controlla in particolare persistenza, migrazioni, arrotondamenti e confini tra componenti. Diagnostica gli errori prima di riprovare e dichiara le verifiche effettivamente eseguite.
+- Mantieni ogni decisione in una sede autorevole. Aggiorna i documenti pertinenti quando cambiano contratti, avvio o copertura. Rivedi il diff prima di concludere.
+- Al termine di ogni ciclo di sviluppo puoi fare autonomamente commit e push sul repository, dopo le verifiche pertinenti. Richiedono autorizzazione operazioni distruttive, accessi o modifiche a dati reali, pubblicazioni di release, deploy e costi significativi.
+- Comunica in italiano, con esiti verificati, limiti residui e azioni richieste.
+
+I criteri operativi generali sono adattati da [AgentForge](https://github.com/ossacolsale/AgentForge-Universal-AGENTS.md).

@@ -1,0 +1,23 @@
+{
+  "comune": "F205",
+  "minimum_euros": 12,
+  "minimum_source": "https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+  "prospetti": [
+    {
+      "year": 2025,
+      "number": 188,
+      "file": "188_DIMUNIC-09mi25f205d.pdf",
+      "sha256": "bb97152319cba645392904ecfb440001770ad38a23f90a7eb4bc146153408db4",
+      "key": "0900f2308072b3af",
+      "publish_date": "2024-12-17"
+    },
+    {
+      "year": 2026,
+      "number": 13159,
+      "file": "13159_DIMUNIC-09mi26f205d.pdf",
+      "sha256": "e72ae6389e8e8b257375db0d2d375fc8235acd9f2c3e39defbaeb012ca6479dd",
+      "key": "0900f23080ae94ff",
+      "publish_date": "2026-01-22"
+    }
+  ]
+}
