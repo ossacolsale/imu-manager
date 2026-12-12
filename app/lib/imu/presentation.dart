@@ -116,10 +116,12 @@ class PageBody extends StatelessWidget {
     required this.title,
     required this.child,
     this.caption,
+    this.titleAction,
     this.action,
   });
   final String title;
   final String? caption;
+  final Widget? titleAction;
   final Widget child;
   final Widget? action;
 
@@ -132,11 +134,19 @@ class PageBody extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
           children: [
-            Text(
-              title,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (titleAction != null) titleAction!,
+              ],
             ),
             if (caption != null) ...[
               const SizedBox(height: 8),
@@ -198,6 +208,7 @@ TextFormField input(
   bool required = false,
   bool number = false,
   String? help,
+  String? error,
   Key? key,
 }) => TextFormField(
   key: key,
@@ -211,6 +222,8 @@ TextFormField input(
       : TextInputType.text,
   decoration: InputDecoration(
     labelText: label,
+    errorText: error,
+    errorMaxLines: 3,
     suffixIcon: help == null ? null : info(help),
   ),
 );

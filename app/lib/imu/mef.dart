@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../native/engine.dart';
+import 'mef_parser.dart';
 
 const _host = 'www1.finanze.gov.it';
 const _path =
@@ -40,12 +41,16 @@ const _baseRates = {
 };
 
 class MefRates {
-  MefRates(Directory root, {Directory? legacy})
-    : directory = Directory(p.join(root.path, 'mef-v1')),
-      legacyDirectory = legacy == null
-          ? null
-          : Directory(p.join(legacy.path, 'mef-v1'));
+  MefRates(
+    Directory root, {
+    Directory? legacy,
+    this.regulationCopies = const {},
+  }) : directory = Directory(p.join(root.path, 'mef-v1')),
+       legacyDirectory = legacy == null
+           ? null
+           : Directory(p.join(legacy.path, 'mef-v1'));
   final Directory directory;
+  final Json regulationCopies;
   final Directory? legacyDirectory;
   static bool cacheName(String filename) =>
       RegExp(r'^202[56]-[A-Z][0-9]{3}\.json$').hasMatch(filename);
@@ -71,7 +76,10 @@ class MefRates {
       (year == 2025 || year == 2026) &&
       RegExp(r'^[A-Z][0-9]{3}$').hasMatch(code);
 
-  Future<Json?> cached(int year, String code) async {
+  Future<Json?> cached(int year, String code) =>
+      _cached(year, code, migrate: true);
+
+  Future<Json?> _cached(int year, String code, {required bool migrate}) async {
     if (!_valid(year, code)) return null;
     var file = _file(year, code);
     if (!await file.exists() && legacyDirectory != null) {
@@ -90,6 +98,48 @@ class MefRates {
           return null;
         }
       }
+      if (decoded['regulation'] case final Json regulation) {
+        bool valid(String body, String digest) =>
+            regulation[body] is! String ||
+            sha256
+                    .convert(base64Decode(regulation[body] as String))
+                    .toString() ==
+                regulation[digest];
+        if (!valid('document', 'sha256') ||
+            !valid('text_document', 'text_sha256')) {
+          decoded.remove('regulation');
+        }
+      }
+      if (migrate && decoded['parser_version'] != 2) {
+        final edition = decoded['effective_year'] as int? ?? year;
+        if (edition != year && decoded['status'] == 'carried') {
+          final prior = await cached(edition, code);
+          if (prior != null)
+            return await _save(year, code, {
+              ...decoded,
+              ..._rateData(prior),
+              'parser_version': 2,
+            });
+        }
+        final html = _catalogHtml(decoded);
+        final indexedName = html == null ? null : _town(html, code);
+        final original = decoded['document'];
+        if (indexedName != null && original is String) {
+          final rows = _indexRows(html!, regulatory: false);
+          if (rows.length == 1 &&
+              _effectiveProspect(rows.single, year, html, code)) {
+            final parsed = await _interpret(original, year, indexedName);
+            if (parsed != null)
+              return await _save(year, code, {
+                ...decoded,
+                ...parsed,
+                'town': indexedName,
+                'status': 'effective',
+                'parser_version': 2,
+              });
+          }
+        }
+      }
       return decoded;
     } on FileSystemException {
       return null;
@@ -102,16 +152,15 @@ class MefRates {
   Future<Json> acquire(int year, String code, DateTime today) async {
     if (!_valid(year, code)) return {'status': 'interpretation'};
     final local = await cached(year, code);
-    if (local != null) return local;
     final index = mefIndex(year, code);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
+      if (local != null) {
+        return await _withRegulation(client, year, code, local);
+      }
       final indexBytes = await _download(client, index);
       final html = latin1.decode(indexBytes);
-      final town = RegExp(
-        '<td class="blue">([^<>]+)</td>\\s*<td class="blue">$code</td>',
-        caseSensitive: false,
-      ).firstMatch(html)?.group(1)?.trim();
+      final town = _town(html, code);
       final metadata = <String, dynamic>{
         'year': year,
         'comune': code,
@@ -123,20 +172,7 @@ class MefRates {
       if (town == null || !RegExp('Anno:\\s*$year\\b').hasMatch(html)) {
         return {'status': 'interpretation'};
       }
-      final matches =
-          RegExp(
-                r'<tr[^>]*>((?:(?!<tr).)*?/download_lib\.php\?key=[a-f0-9]+(?:&amp;|&)nome=[^"<>]+\.pdf[^<]*</a>.*?)</tr>',
-                dotAll: true,
-                caseSensitive: false,
-              )
-              .allMatches(html)
-              .where(
-                (m) => RegExp(
-                  r'<td[^>]*>\s*IMU\s*</td>',
-                  caseSensitive: false,
-                ).hasMatch(m.group(1)!),
-              )
-              .toList();
+      final matches = _indexRows(html, regulatory: false);
       final noDocument = html.contains(
         "Non ci sono prospetti delle aliquote relativi all'anno selezionato.",
       );
@@ -148,22 +184,14 @@ class MefRates {
       }
 
       if (matches.isNotEmpty) {
-        final row = matches.single.group(1)!;
-        final fields = RegExp(
-          r'<td[^>]*>(.*?)</td>',
-          dotAll: true,
-        ).allMatches(row).map((m) => m.group(1)!.trim()).toList();
-        final link = RegExp(
-          r'/download_lib\.php\?key=([0-9a-f]+)(?:&amp;|&)nome=([A-Za-z0-9_.-]+\.pdf)',
-        ).firstMatch(row);
+        final fields = matches.single;
+        final link = _pdfLink.firstMatch(fields.length < 6 ? '' : fields[5]);
         if (fields.length < 6 || link == null) {
           return await _save(year, code, {
             ...metadata,
             'status': 'interpretation',
           });
         }
-        final approved = _date(fields[1]);
-        final published = _date(fields[2]);
         final source = Uri.https(_host, '$_path/download_lib.php', {
           'key': link.group(1)!,
           'nome': link.group(2)!,
@@ -177,45 +205,30 @@ class MefRates {
           'document': base64Encode(pdf),
           'sha256': sha256.convert(pdf).toString(),
         });
-        final notes = fields[4]
-            .replaceAll(RegExp(r'<[^>]*>'), ' ')
-            .replaceAll('&nbsp;', '')
-            .trim()
-            .toUpperCase();
-        final deferred = RegExp(
-          '<td class="blue">$code</td>\\s*'
-          '<td class="blue">(?:CZ|CS|KR|RC|VV|CA|NU|OR|SS|SU|CI|OG|OT|VS|AG|CL|CT|EN|ME|PA|RG|SR|TP)</td>',
-          caseSensitive: false,
-        ).hasMatch(html);
-        final approvalLimit = year == 2025
-            ? DateTime(2025, 9, 15)
-            : deferred
-            ? DateTime(2026, 3, 31)
-            : DateTime(2026, 2, 28);
-        if (approved == null ||
-            published == null ||
-            RegExp(r'ERRATA|AUTOTUTELA|DISSESTO').hasMatch(notes) ||
-            (notes.isNotEmpty &&
+        if (_notes(fields).isNotEmpty &&
                 !RegExp(
                   r'^(INEFFICACE PER IL|INAPPLICABILE PER IL)',
-                  caseSensitive: false,
-                ).hasMatch(notes))) {
+                ).hasMatch(_notes(fields)) ||
+            RegExp(r'ERRATA|AUTOTUTELA|DISSESTO').hasMatch(_notes(fields)) ||
+            _date(fields[1]) == null ||
+            _date(fields[2]) == null) {
           return await _save(year, code, {
             ...metadata,
             'status': 'interpretation',
+            'parser_version': 2,
           });
         }
-        if (!approved.isAfter(approvalLimit) &&
-            !published.isAfter(DateTime(year, 10, 28)) &&
-            notes.isEmpty) {
+        if (_effectiveProspect(fields, year, html, code)) {
           final normalized = await pdfText(pdf);
-          final rates = normalized == null
+          final parsed = normalized == null
               ? null
               : parseMefRates(normalized, year, town);
-          return await _save(year, code, {
+          return await _withRegulation(client, year, code, {
             ...metadata,
-            'status': rates == null ? 'interpretation' : 'effective',
-            if (rates != null) 'rates': rates,
+            if (parsed != null) ...parsed,
+            'town': town,
+            'parser_version': 2,
+            'status': parsed == null ? 'interpretation' : 'effective',
           });
         }
         metadata['index_status'] = 'ineffective';
@@ -228,8 +241,10 @@ class MefRates {
       final instructions =
           '$_instructions/Indicazioni-versamento-seconda-rata-IMU-$year.pdf';
       if (year == 2025) {
-        return await _save(year, code, {
+        return await _withRegulation(client, year, code, {
           ...metadata,
+          'town': town,
+          'parser_version': 2,
           'status': 'statutory',
           'source': instructions,
           'rates': _baseRates,
@@ -243,15 +258,17 @@ class MefRates {
           'source': prior['source'] ?? prior['index'],
         };
       }
-      return await _save(year, code, {
+      return await _withRegulation(client, year, code, {
         ...metadata,
+        'town': town,
+        'parser_version': 2,
         'status': 'carried',
         'source': prior['source'],
         'effective_source': instructions,
         'effective_year': 2025,
         'effective_sha256': prior['sha256'],
         'effective_publication': prior['published'],
-        'rates': prior['rates'],
+        ..._rateData(prior),
       });
     } on SocketException {
       return {'status': 'network', 'index': '$index'};
@@ -264,6 +281,120 @@ class MefRates {
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<Json> _withRegulation(
+    HttpClient client,
+    int year,
+    String code,
+    Json data,
+  ) async {
+    if (data['rates'] == null || data['regulation'] != null)
+      return _save(year, code, data);
+    Json? regulation;
+    try {
+      regulation = await _regulation(client, year, code, data);
+    } on IOException {
+      // The rates remain available if a second public source is unreachable.
+    }
+    return await _save(year, code, {
+      ...data,
+      if (regulation != null) 'regulation': regulation,
+    });
+  }
+
+  Future<Json?> _regulation(
+    HttpClient client,
+    int year,
+    String code,
+    Json data,
+  ) async {
+    final newer = year == 2025
+        ? await _cached(2026, code, migrate: false)
+        : null;
+    if (newer?['regulation'] case final Json saved) {
+      final adopted = saved['publication_year'] as int?;
+      if (adopted != null && adopted < year) return saved;
+    }
+    final town =
+        data['town'] as String? ??
+        (_catalogHtml(data) == null ? null : _town(_catalogHtml(data)!, code));
+    if (town == null) return null;
+    Future<(int, String)> index(int y) async => (
+      y,
+      y == year && _catalogHtml(data) != null
+          ? _catalogHtml(data)!
+          : latin1.decode(await _download(client, mefIndex(y, code))),
+    );
+    for (var start = year; start >= 2020; start -= 3) {
+      final batch = await Future.wait([
+        for (var y = start; y >= 2020 && y > start - 3; y--) index(y),
+      ]);
+      for (final (edition, html) in batch) {
+        if (_town(html, code) == null ||
+            !RegExp('Anno:\\s*$edition\\b').hasMatch(html))
+          return null;
+        final rows = _indexRows(html, regulatory: true);
+        if (rows.isEmpty) {
+          if (!html.contains(
+            "Non ci sono regolamenti relativi all'anno selezionato.",
+          ))
+            return null;
+          continue;
+        }
+        final effective = <List<String>>[];
+        for (final entry in rows) {
+          if (entry.length < 6 ||
+              _date(entry[2]) == null ||
+              _notes(entry).isNotEmpty)
+            return null;
+          if (!_date(entry[2])!.isAfter(DateTime(year, 10, 28)))
+            effective.add(entry);
+        }
+        if (effective.isEmpty) continue;
+        if (effective.length != 1) return null;
+        final row = effective.single;
+        final link = _pdfLink.firstMatch(row[5]);
+        if (link == null) return null;
+        final reference = _pdfUri(link);
+        final original = await _download(client, reference);
+        final hash = sha256.convert(original).toString();
+        final evidence = <String, dynamic>{
+          'source': '$reference',
+          'sha256': hash,
+          'document': base64Encode(original),
+          'publication_year': edition,
+          'published': row[2],
+        };
+        var txt = await pdfText(original);
+        if (txt == null || txt.trim().isEmpty) {
+          final copy = regulationCopies[hash] as Json?;
+          if (copy == null) return evidence;
+          final url = Uri.tryParse(copy['document'] as String? ?? '');
+          if (url == null || url.scheme != 'https' || url.host.isEmpty)
+            return null;
+          final twin = await _download(client, url);
+          if (sha256.convert(twin).toString() != copy['sha256']) return null;
+          txt = await pdfText(twin);
+          evidence.addAll({
+            'text_source': copy['document'],
+            'authority': copy['authority'],
+            'text_sha256': copy['sha256'],
+            'text_document': base64Encode(twin),
+          });
+        }
+        if (txt == null || !txt.toUpperCase().contains(town.toUpperCase()))
+          return null;
+        final minimum = parseMefMinimum(txt);
+        return {...evidence, if (minimum != null) ...minimum};
+      }
+    }
+    return null;
+  }
+
+  Future<Json?> _interpret(String original, int year, String town) async {
+    final raw = await pdfText(base64Decode(original));
+    return raw == null ? null : parseMefRates(raw, year, town);
   }
 
   Future<Json> _save(int year, String code, Json payload) async {
@@ -316,52 +447,91 @@ DateTime? _date(String text) {
   return date.day == d && date.month == m ? date : null;
 }
 
-Map<String, int>? parseMefRates(String raw, int year, String town) {
-  final t = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (!t.startsWith('Prospetto aliquote IMU - Comune di $town ') ||
-      !RegExp("ID Prospetto [0-9]+ riferito all'anno $year\\b").hasMatch(t) ||
-      !t.contains('aliquote differenziate nei preesistenti comuni: NO') ||
-      !t.contains(
-        'Elenco esenzioni e/o agevolazioni indicate dal comune: Nessuna esenzione presente.',
-      )) {
-    return null;
+final _pdfLink = RegExp(
+  r'/download_lib\.php\?key=([0-9a-f]+)(?:&amp;|&)nome=([A-Za-z0-9_.-]+\.pdf)',
+);
+
+Uri _pdfUri(RegExpMatch link) => Uri.https(_host, '$_path/download_lib.php', {
+  'key': link[1]!,
+  'nome': link[2]!,
+});
+
+String? _town(String html, String code) => RegExp(
+  '<td class="blue">([^<>]+)</td>\\s*<td class="blue">$code</td>',
+  caseSensitive: false,
+).firstMatch(html)?[1]?.trim();
+
+String? _catalogHtml(Json data) {
+  if (data['index_body'] case final String value) {
+    final bytes = base64Decode(value);
+    if (sha256.convert(bytes).toString() == data['index_sha256'])
+      return latin1.decode(bytes);
   }
-  final header = t
-      .split('Elenco esenzioni e/o agevolazioni indicate dal comune:')
-      .first;
-  const labels = {
-    'main_home':
-        r'Abitazione principale di categoria catastale A/1, A/8 e A/9 e relative pertinenze',
-    'rural':
-        r'Fabbricati rurali ad uso strumentale \(inclusa la categoria catastale D/10\)',
-    'productive_d':
-        r'Fabbricati appartenenti al gruppo catastale D \(esclusa la categoria catastale D/10\)',
-    'farmland': r'Terreni agricoli',
-    'building_land': r'Aree fabbricabili',
-    'ordinary':
-        r"Altri fabbricati \(fabbricati diversi dall'abitazione principale e dai fabbricati appartenenti al gruppo catastale D\)",
-  };
-  final values = <String, int>{};
-  for (final entry in labels.entries) {
-    final found = RegExp(
-      '${entry.value} ([0-9]+)(?:,([0-9]{1,3}))?%',
-    ).allMatches(header);
-    if (found.length != 1) return null;
-    final match = found.single;
-    values[entry.key] =
-        int.parse(match[1]!) * 1000 +
-        int.parse((match[2] ?? '').padRight(3, '0'));
-  }
-  if (RegExp(r'[0-9]\s*%').allMatches(header).length != labels.length ||
-      !RegExp(
-        r'comma 741, lett\. c\), n\. 6\), della legge n\. 160 del 2019 NO\b',
-      ).hasMatch(header)) {
-    return null;
-  }
-  return {
-    ...values,
-    'free_rent': values['ordinary']!,
-    'agreed_rent': values['ordinary']!,
-    'loan': values['ordinary']!,
-  };
+  return null;
+}
+
+Map<String, dynamic> _rateData(Json entry) => {
+  for (final key in ['rates', 'variants', 'restrictions'])
+    if (entry[key] != null) key: entry[key],
+};
+
+List<List<String>> _indexRows(String html, {required bool regulatory}) {
+  final marker = regulatory
+      ? 'La tabella riporta i dati dei regolamenti'
+      : 'La tabella riporta i dati delle aliquote';
+  final matches = RegExp(
+    r'<tr[^>]*>((?:(?!<tr).)*)</tr>',
+    dotAll: true,
+    caseSensitive: false,
+  );
+  final fields = RegExp(
+    r'<td[^>]*>(.*?)</td>',
+    dotAll: true,
+    caseSensitive: false,
+  );
+  final position = html.indexOf(marker);
+  final table = position < 0
+      ? html
+      : html.substring(position).split('</table>').first;
+  return matches
+      .allMatches(table)
+      .map((m) => fields.allMatches(m[1]!).map((d) => d[1]!.trim()).toList())
+      .where(
+        (row) =>
+            row.length >= 6 &&
+            row[3].toUpperCase() == 'IMU' &&
+            (regulatory
+                ? row[5].contains('CIMUNIC')
+                : !row[5].contains('CIMUNIC')) &&
+            (_pdfLink.hasMatch(row[5]) || row[5].contains('download_lib')),
+      )
+      .toList();
+}
+
+String _notes(List<String> fields) => fields[4]
+    .replaceAll(RegExp(r'<[^>]*>'), ' ')
+    .replaceAll('&nbsp;', '')
+    .trim()
+    .toUpperCase();
+
+bool _effectiveProspect(
+  List<String> fields,
+  int year,
+  String html,
+  String code,
+) {
+  final approved = _date(fields[1]);
+  final published = _date(fields[2]);
+  if (approved == null || published == null || _notes(fields).isNotEmpty)
+    return false;
+  final deferred = RegExp(
+    '<td class="blue">$code</td>\\s*<td class="blue">(?:CZ|CS|KR|RC|VV|CA|NU|OR|SS|SU|CI|OG|OT|VS|AG|CL|CT|EN|ME|PA|RG|SR|TP)</td>',
+    caseSensitive: false,
+  ).hasMatch(html);
+  final limit = year == 2025
+      ? DateTime(2025, 9, 15)
+      : deferred
+      ? DateTime(2026, 3, 31)
+      : DateTime(2026, 2, 28);
+  return !approved.isAfter(limit) && !published.isAfter(DateTime(year, 10, 28));
 }

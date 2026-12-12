@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import '../imu/presentation.dart';
+import '../imu/actions_menu.dart';
 import '../imu/civil_input.dart';
 import 'cadastral_fields.dart';
 import 'shares.dart';
@@ -405,36 +406,48 @@ class HoldingDetailState extends State<HoldingDetail> {
     appBar: AppBar(
       title: const Text('Immobile'),
       actions: [
-        PopupMenuButton<String>(
-          tooltip: 'Operazioni sull’immobile',
+        ActionsMenu(
+          label: 'Azioni',
+          icon: Icons.build_outlined,
           onSelected: propertyAction,
-          itemBuilder: (_) => [
-            const PopupMenuItem(
-              value: 'name',
-              child: Text('Cambia nome da ricordare'),
-            ),
-            const PopupMenuItem(
-              value: 'history',
-              child: Text('Nuova variazione storica'),
-            ),
-            PopupMenuItem(
-              value: 'archive',
-              child: Text(
-                property['archived'] == 1
-                    ? 'Riattiva immobile'
-                    : 'Archivia immobile',
+          groups: [
+            [
+              const ActionEntry(
+                'history',
+                'Nuova variazione storica',
+                Icons.history,
               ),
-            ),
-            const PopupMenuItem(
-              value: 'remove',
-              child: Text('Rimuovi inserimento accidentale'),
-            ),
+              property['archived'] == 1
+                  ? const ActionEntry(
+                      'archive',
+                      'Riattiva immobile',
+                      Icons.unarchive_outlined,
+                    )
+                  : const ActionEntry(
+                      'archive',
+                      'Archivia immobile',
+                      Icons.archive_outlined,
+                    ),
+            ],
+            const [
+              ActionEntry(
+                'remove',
+                'Rimuovi inserimento accidentale',
+                Icons.delete_outline,
+                destructive: true,
+              ),
+            ],
           ],
         ),
       ],
     ),
     body: PageBody(
       title: property['label'] as String,
+      titleAction: IconButton(
+        tooltip: 'Modifica nome dell’immobile',
+        onPressed: () => propertyAction('name'),
+        icon: const Icon(Icons.edit_outlined),
+      ),
       caption: property['archived'] == 1
           ? 'Archiviato · incluso nei calcoli secondo i periodi di possesso.'
           : 'Persone, quote e periodi di possesso.',

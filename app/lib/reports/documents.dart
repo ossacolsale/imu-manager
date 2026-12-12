@@ -6,6 +6,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../imu/presentation.dart';
+import '../imu/advance_mode.dart';
+import '../imu/civil_input.dart';
 import '../native/engine.dart';
 
 const f24Version = 'f24-semplificato-novate-2024-overlay-1';
@@ -37,6 +39,33 @@ Future<Uint8List> analytical(
     theme: await _documentTheme(),
   );
   final labels = {for (final a in assets) a['id']: a['label']};
+  final mode = result['advance_mode'] as String?;
+  final saldo = result['operation'] == 'saldo';
+  String balanceLabel() =>
+      saldo && result.containsKey('ordinary_balance_total_cents')
+      ? (result['ordinary_balance_total_cents'] is int
+            ? 'Saldo ordinario ${euro(result['ordinary_balance_total_cents'] as int)}'
+            : 'Saldo ordinario da verificare')
+      : 'Residuo ${euro(result['remaining_cents'] as int)}';
+  String rowSummary(Json row) => [
+    '${row['comune']} / ${row['tributo']}',
+    if (saldo && row['annual_cents'] is int)
+      'Imposta annua ${euro(row['annual_cents'] as int)}',
+    if (saldo && row['advance_cents'] is int)
+      'Acconto teorico ${euro(row['advance_cents'] as int)}',
+    if ((row['assumed_advance_cents'] as int? ?? 0) > 0)
+      'Acconto assunto come versato ${euro(row['assumed_advance_cents'] as int)}',
+    if ((row['declared_advance_cents'] as int? ?? 0) > 0)
+      'Acconto dichiarato ${euro(row['declared_advance_cents'] as int)}',
+    if ((row['documented_advance_cents'] as int? ?? 0) > 0)
+      'Acconto con quietanza ${euro(row['documented_advance_cents'] as int)}',
+    if (saldo && row['ordinary_balance_cents'] is int)
+      'Saldo ordinario ${euro(row['ordinary_balance_cents'] as int)}',
+    if (!saldo || mode != 'regular')
+      'Residuo ${saldo ? 'annuo ' : ''}${euro(row['remaining_cents'] as int)}',
+    if (!saldo || mode == null) 'Versato ${euro(row['paid_cents'] as int)}',
+    if (row['manual'] == true) 'Aliquota manuale',
+  ].join(' · ');
   final style = pw.TextStyle(fontSize: 10);
   document.addPage(
     pw.MultiPage(
@@ -46,18 +75,14 @@ Future<Uint8List> analytical(
           '${person['first']} ${person['last']} · ${phaseLabel(result['operation'] as String)}',
         ),
         pw.Text(
-          'Situazione al ${result['as_of']} · Residuo ${euro(result['remaining_cents'] as int)}',
+          'Situazione al ${displayDate(result['as_of'] as String?)} · ${balanceLabel()}',
         ),
+        if (mode != null) pw.Text(advanceModes[mode]!),
         pw.SizedBox(height: 14),
         for (final r in result['rows'] as List)
           pw.Padding(
             padding: const pw.EdgeInsets.only(bottom: 8),
-            child: pw.Text(
-              '${r['comune']} / ${r['tributo']} · Dovuto ${euro(r['due_cents'] as int)}'
-              ' · Versato ${euro(r['paid_cents'] as int)} · Residuo ${euro(r['remaining_cents'] as int)}'
-              '${r['manual'] == true ? ' · aliquota manuale' : ''}',
-              style: style,
-            ),
+            child: pw.Text(rowSummary(r as Json), style: style),
           ),
         if ((result['rows'] as List).isEmpty)
           pw.Text('Nessuna imposta dovuta nel perimetro considerato.'),

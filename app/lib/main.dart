@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'assets/holdings.dart';
 import 'imu/calculations.dart';
+import 'imu/actions_menu.dart';
 import 'imu/presentation.dart';
 import 'imu/ravvedimento.dart';
 import 'people/people.dart';
@@ -133,28 +134,44 @@ class _HomeState extends State<Home> {
       appBar: AppBar(
         title: const Text('IMU Manager'),
         actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Archivio e backup',
+          ActionsMenu(
+            label: 'Opzioni',
+            icon: Icons.tune,
             enabled: !busy,
             onSelected: storage,
-            itemBuilder: (_) => [
-              if (widget.preferences != null)
-                const PopupMenuItem(
-                  value: 'location',
-                  child: Text('Archivio dati'),
+            groups: [
+              [
+                if (widget.preferences != null)
+                  const ActionEntry(
+                    'location',
+                    'Archivio dati',
+                    Icons.folder_open_outlined,
+                  ),
+                const ActionEntry(
+                  'backup',
+                  'Esporta backup',
+                  Icons.download_outlined,
                 ),
-              PopupMenuItem(value: 'backup', child: Text('Esporta backup')),
-              PopupMenuItem(value: 'restore', child: Text('Ripristina backup')),
-              const PopupMenuItem(
-                value: 'batch',
-                child: Text('Esporta più F24'),
-              ),
-              PopupMenuItem(value: 'rates', child: Text('Aliquota manuale')),
-              PopupMenuItem(value: 'ravvedimento', child: Text('Ravvedimento')),
-              PopupMenuItem(
-                value: 'payment',
-                child: Text('Registra un versamento'),
-              ),
+                const ActionEntry(
+                  'restore',
+                  'Ripristina backup',
+                  Icons.settings_backup_restore,
+                ),
+              ],
+              const [
+                ActionEntry(
+                  'payment',
+                  'Registra un versamento',
+                  Icons.receipt_long_outlined,
+                ),
+                ActionEntry(
+                  'batch',
+                  'Esporta più F24',
+                  Icons.picture_as_pdf_outlined,
+                ),
+                ActionEntry('rates', 'Aliquota manuale', Icons.percent),
+                ActionEntry('ravvedimento', 'Ravvedimento', Icons.event_repeat),
+              ],
             ],
           ),
         ],

@@ -12,6 +12,8 @@ import 'presentation.dart';
 import '../people/picker.dart';
 import 'civil_input.dart';
 import 'mef.dart';
+import 'mef_parser.dart';
+import 'advance_mode.dart';
 import 'ravvedimento.dart';
 
 const diagnostics = {
@@ -45,6 +47,10 @@ const diagnostics = {
   'missing_local_case':
       'Indica il riferimento alla specifica condizione comunale.',
   'missing_basis': 'Inserisci il valore fiscale dell’immobile.',
+  'advance_mode_conflict':
+      'I versamenti registrati non corrispondono all’acconto teorico. Scegli di usare gli importi effettivi o indica l’irregolarità.',
+  'advance_payments_missing':
+      'Registra l’acconto pagato oppure scegli la modalità che corrisponde al tuo caso.',
   'missing_rate': 'Manca un’aliquota per la fattispecie locale.',
   'missing_previous_rate':
       'Serve l’aliquota dell’anno precedente per verificare l’acconto.',
@@ -87,6 +93,7 @@ class _CalculateState extends State<Calculate> {
   bool get groupSelected => subject?.startsWith("group:") == true;
   bool complete = false;
   bool paymentsConfirmed = false;
+  String? advanceMode;
   bool busy = false;
   int step = 0;
   Json? diagnostic;
@@ -167,17 +174,46 @@ class _CalculateState extends State<Calculate> {
                       ),
                     if (snapshot.data!.isEmpty)
                       const Text('Nessun versamento registrato per l’anno.'),
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: paymentsConfirmed,
-                      title: const Text(
-                        'Confermo che i versamenti elencati sono completi.',
+                    if (phase == 'saldo') ...[
+                      AdvanceModeInput(
+                        value:
+                            advanceMode ??
+                            recommendedAdvanceMode(
+                              snapshot.data!,
+                              year,
+                              civil(DateTime.now()),
+                            ),
+                        changed: busy
+                            ? null
+                            : (value) => setState(() {
+                                advanceMode = value;
+                                diagnostic = null;
+                                outcomes = [];
+                              }),
                       ),
-                      onChanged: busy
-                          ? null
-                          : (v) =>
-                                setState(() => paymentsConfirmed = v == true),
-                    ),
+                      if (advanceMode == null &&
+                          recommendedAdvanceMode(
+                                snapshot.data!,
+                                year,
+                                civil(DateTime.now()),
+                              ) ==
+                              'actual')
+                        const Text(
+                          'Abbiamo trovato acconti registrati. Il calcolo propone di usarli.',
+                        ),
+                    ] else
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: paymentsConfirmed,
+                        title: const Text(
+                          'Confermo che i versamenti elencati sono completi.',
+                        ),
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(
+                                () => paymentsConfirmed = value == true,
+                              ),
+                      ),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
@@ -197,7 +233,11 @@ class _CalculateState extends State<Calculate> {
             if (outcome['saved'] != null)
               ListTile(
                 title: Text(outcome['name'] as String),
-                subtitle: Text(euro(outcome['remaining'] as int)),
+                subtitle: Text(
+                  outcome['remaining'] is int
+                      ? euro(outcome['remaining'] as int)
+                      : 'Saldo da verificare',
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => showResult(outcome['saved'] as Json),
               )
@@ -227,6 +267,7 @@ class _CalculateState extends State<Calculate> {
                   diagnostic = null;
                   outcomes = [];
                   paymentsConfirmed = false;
+                  advanceMode = null;
                 })
               : calculate,
           child: Text(
@@ -351,6 +392,7 @@ class _CalculateState extends State<Calculate> {
     if (saved == true && mounted)
       setState(() {
         paymentsConfirmed = false;
+        advanceMode = null;
         outcomes = [];
       });
   }
@@ -384,8 +426,16 @@ class _CalculateState extends State<Calculate> {
             phase,
             complete,
             date,
-            paymentsConfirmed,
+            phase == 'saldo' || paymentsConfirmed,
             attempts,
+            advanceMode: phase == 'saldo'
+                ? advanceMode ??
+                      recommendedAdvanceMode(
+                        await widget.archive.paymentsFor(id, year),
+                        year,
+                        civil(date),
+                      )
+                : null,
           );
           if (result['status'] != 'ok') {
             final diag = result['diagnostic'] as Json;
@@ -403,7 +453,9 @@ class _CalculateState extends State<Calculate> {
             batch.add({
               'name': name,
               'saved': saved,
-              'remaining': result['remaining_cents'],
+              'remaining': phase == 'saldo'
+                  ? result['ordinary_balance_total_cents']
+                  : result['remaining_cents'],
             });
           }
         } catch (_) {
@@ -439,8 +491,9 @@ Future<(Json, Json)> calculateWithMef(
   bool complete,
   DateTime date,
   bool paymentsConfirmed,
-  Map<(int, String), Json> attempts,
-) async {
+  Map<(int, String), Json> attempts, {
+  String? advanceMode,
+}) async {
   var request = await archive.assemble(
     id,
     year,
@@ -448,6 +501,7 @@ Future<(Json, Json)> calculateWithMef(
     complete,
     date,
     paymentsConfirmed: paymentsConfirmed,
+    advanceMode: advanceMode,
   );
   var result = await engine('calculate', request);
   while (true) {
@@ -464,13 +518,14 @@ Future<(Json, Json)> calculateWithMef(
       key.$2,
       date,
     );
-    final rates = mef['rates'] as Json?;
+    final scenario = rate['scenario'] as String;
+    final category = rate['category'] as String;
+    final unresolved = unresolvedMef(mef, scenario, category);
     final value = rate['local_case'] == null
-        ? rates?.entries
-              .where((e) => e.key == rate['scenario'])
-              .firstOrNull
-              ?.value
+        ? mefRate(mef, scenario, category)
         : null;
+    if (unresolved != null) rate['mef_condition'] = unresolved;
+    if (mef['town'] is String) rate['comune_name'] = mef['town'];
     final minimum = await archive.municipalityMinimum(key.$1, key.$2);
     if (!already && value != null && minimum != null) {
       request = await archive.assemble(
@@ -480,6 +535,7 @@ Future<(Json, Json)> calculateWithMef(
         complete,
         date,
         paymentsConfirmed: paymentsConfirmed,
+        advanceMode: advanceMode,
       );
       result = await engine('calculate', request);
       continue;
@@ -490,6 +546,9 @@ Future<(Json, Json)> calculateWithMef(
         ? 'interpretation'
         : mef['status'];
     rate['mef_source'] = mef['source'] ?? mef['index'];
+    if (minimum != null) rate['mef_minimum'] = minimum;
+    if (mef['regulation'] case final Json reg)
+      rate['regulation_source'] = reg['source'];
     if (value != null && minimum == null) rate['mef_rate'] = value;
     break;
   }
@@ -510,7 +569,7 @@ class _ManualRateState extends State<ManualRate> {
       ? null
       : {
           'code': widget.proposal!['comune'],
-          'name': widget.proposal!['comune'],
+          'name': widget.proposal!['comune_name'] ?? widget.proposal!['comune'],
         };
   late int year = widget.year;
   late String scenario = widget.proposal?['scenario'] as String? ?? 'ordinary';
@@ -518,245 +577,324 @@ class _ManualRateState extends State<ManualRate> {
   late final List<String> conditions =
       (widget.proposal?['requires'] as List? ?? []).cast<String>();
   late String localCase = widget.proposal?['local_case'] as String? ?? '';
-  String rate = '', minimum = '', source = '';
+  late Json? knownMinimum = widget.proposal?['mef_minimum'] as Json?;
   int? get officialRate => widget.proposal?['mef_rate'] as int?;
+  bool get needsAdvanceRule => widget.proposal?['threshold_review'] == true;
+  String? get prospectSource => widget.proposal?['mef_source'] as String?;
+  String? get regulationSource =>
+      knownMinimum?['source'] as String? ??
+      widget.proposal?['regulation_source'] as String?;
+  String? get officialReference {
+    final reference = knownMinimum == null || needsAdvanceRule
+        ? regulationSource
+        : prospectSource;
+    final uri = Uri.tryParse(reference?.split(' · ').first ?? '');
+    return uri != null &&
+            uri.scheme == 'https' &&
+            !uri.path.endsWith('/risultato.htm')
+        ? reference
+        : null;
+  }
+
+  String rate = '', minimum = '', source = '';
+  String minimumChoice = 'entry';
   bool inclusive = true, checked = false, busy = false;
   bool? deferAdvance;
-  int key = 0;
+  final errors = <String, String>{};
 
   @override
   void initState() {
     super.initState();
-    loadMinimum();
+    loadSource();
   }
 
-  Future<void> loadMinimum() async {
+  Future<void> loadSource() async {
     final code = comune?['code'] as String?;
     final requestedYear = year;
     if (code == null) return;
-    final recovered = await widget.archive.municipalityMinimum(
-      requestedYear,
-      code,
-    );
-    if (recovered != null &&
-        mounted &&
-        comune?['code'] == code &&
-        year == requestedYear &&
-        minimum.isEmpty) {
-      setState(() {
-        minimum = amountText(recovered['minimum_cents'] as int);
-        inclusive = recovered['inclusive'] == 1;
-        if (recovered['defer_advance'] case final int value)
+    final sources = await Future.wait([
+      widget.archive.municipalityMinimum(requestedYear, code),
+      widget.archive.comuni(code),
+    ]);
+    if (!mounted || comune?['code'] != code || requestedYear != year) return;
+    setState(() {
+      final match = (sources[1] as List<Json>)
+          .where((r) => r['code'] == code)
+          .firstOrNull;
+      if (match != null) comune = match;
+      final found = sources[0] as Json?;
+      if (found != null) {
+        knownMinimum = found;
+        inclusive = found['inclusive'] == 1;
+        if (found['defer_advance'] case final int value)
           deferAdvance = value == 1;
-        key++;
-      });
-    }
+      }
+    });
   }
+
+  void update(VoidCallback write) => setState(() {
+    write();
+    checked = false;
+    errors.clear();
+  });
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Aliquota manuale')),
+    appBar: AppBar(title: const Text('Dati IMU del Comune')),
     body: PageBody(
-      title: 'Cosa indica il prospetto?',
-      caption:
-          'Indica l’aliquota deliberata per questa fattispecie e la soglia annuale del regolamento.',
+      title: 'Completa il dato mancante',
+      caption: widget.proposal == null
+          ? null
+          : '${comune?['name'] ?? ''} · $year · ${taxScenarios[scenario]}${category.isEmpty ? '' : ' · $category'}',
       child: Panel(
         children: [
-          OutlinedButton(
-            onPressed: widget.proposal == null ? choose : null,
-            child: Text(comune?['name'] as String? ?? 'Scegli il Comune'),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<int>(
-            initialValue: year,
-            decoration: const InputDecoration(labelText: 'Anno del prospetto'),
-            items: [
-              for (final y in [2026, 2025, 2024])
-                DropdownMenuItem(value: y, child: Text('$y')),
-            ],
-            onChanged: widget.proposal == null
-                ? (v) {
-                    setState(() {
-                      year = v!;
-                      minimum = '';
-                      deferAdvance = null;
-                      key++;
-                      checked = false;
-                    });
-                    loadMinimum();
-                  }
-                : null,
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: scenario,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Fattispecie'),
-            items: [
-              for (final e in taxScenarios.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
-            ],
-            onChanged: widget.proposal == null
-                ? (v) => setState(() => scenario = v!)
-                : null,
-          ),
-          const SizedBox(height: 12),
-          if (widget.proposal != null && category.isNotEmpty)
-            Text('Categoria $category')
-          else if (widget.proposal == null)
+          if (widget.proposal == null) ...[
+            OutlinedButton(
+              onPressed: choose,
+              child: Text(comune?['name'] as String? ?? 'Scegli il Comune'),
+            ),
+            if (errors['comune'] case final String error) fieldError(error),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: year,
+              decoration: const InputDecoration(labelText: 'Anno'),
+              items: [
+                for (final y in [2026, 2025, 2024])
+                  DropdownMenuItem(value: y, child: Text('$y')),
+              ],
+              onChanged: (v) {
+                update(() {
+                  year = v!;
+                  knownMinimum = null;
+                });
+                loadSource();
+              },
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: scenario,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Fattispecie'),
+              items: [
+                for (final e in taxScenarios.entries)
+                  DropdownMenuItem(
+                    value: e.key,
+                    child: Text(e.value, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => update(() => scenario = v!),
+            ),
+            const SizedBox(height: 12),
             input(
               'Categoria, se richiesta dal prospetto',
-              set: (v) => category = v.trim().toUpperCase(),
-              help:
-                  'Lascia vuoto solo se l’aliquota vale per tutte le categorie della fattispecie.',
+              set: (v) => update(() => category = v.trim().toUpperCase()),
+              error: errors['category'],
             ),
-          if (widget.proposal == null)
+            const SizedBox(height: 12),
             input(
-              'Riferimento alla condizione comunale (facoltativo)',
-              set: (v) => localCase = v.trim().toLowerCase(),
+              'Condizione comunale, se presente',
+              set: (v) => update(() => localCase = v.trim().toLowerCase()),
+              error: errors['condition'],
             ),
-          if (widget.proposal != null && localCase.isNotEmpty)
-            Text('Condizione locale: $localCase'),
-          if (conditions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(conditions.map((k) => fiscalFacts[k] ?? k).join(' · ')),
           ],
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: comune == null ? null : () => openMef(),
-              icon: const Icon(Icons.open_in_new),
-              label: const Text('Apri prospetto e regolamento sul MEF'),
+          if (widget.proposal?['mef_condition'] case final String detail)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.info_outline),
+              title: Text(detail),
+              subtitle: const Text(
+                'Verifica quale riga si applica al tuo immobile.',
+              ),
             ),
-          ),
+          if (localCase.isNotEmpty && widget.proposal != null) Text(localCase),
+          if (conditions.isNotEmpty)
+            Text(conditions.map((k) => fiscalFacts[k] ?? k).join(' · ')),
+          if (comune != null)
+            TextButton.icon(
+              onPressed: () => openSource(prospectSource),
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Apri il prospetto MEF'),
+            ),
+          if (regulationSource != null)
+            TextButton.icon(
+              onPressed: () => openSource(regulationSource),
+              icon: const Icon(Icons.description_outlined),
+              label: const Text('Apri il regolamento'),
+            ),
           if (officialRate case final int value)
-            Text('Aliquota ufficiale: ${percent(value)}%')
+            Text('Aliquota ufficiale ${percent(value)}%')
           else
             input(
-              'Aliquota in percentuale',
+              'Qual è l’aliquota in percentuale?',
               number: true,
-              set: (v) => rate = v,
-              help:
-                  'Per un’aliquota dell’1,14%, scrivi 1,14. Se il prospetto usa 11,4 per mille, scrivi 1,14.',
+              set: (v) => update(() => rate = v),
+              error: errors['rate'],
+              help: 'Per 10,6 per mille, scrivi 1,06.',
             ),
           const SizedBox(height: 12),
-          if (widget.proposal?['mef_source'] case final String source)
-            TextButton.icon(
-              onPressed: () => openMef(Uri.tryParse(source.split(' · ').first)),
-              icon: const Icon(Icons.picture_as_pdf_outlined),
-              label: const Text('Apri la fonte usata per l’aliquota'),
-            ),
-          input(
-            'Soglia annua in euro',
-            key: ValueKey(key),
-            value: minimum,
-            number: true,
-            set: (v) => minimum = v,
-            help:
-                'Verifica il regolamento. La soglia si applica al totale annuo, prima degli arrotondamenti.',
-          ),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: inclusive,
-            title: const Text('Anche un importo pari alla soglia è escluso'),
-            onChanged: (v) => setState(() => inclusive = v == true),
-          ),
-          DropdownButtonFormField<String>(
-            key: ValueKey('minimum-$key'),
-            initialValue: deferAdvance == null
-                ? 'unknown'
-                : deferAdvance!
-                ? 'yes'
-                : 'no',
-            decoration: const InputDecoration(
-              labelText:
-                  'Il regolamento permette di rinviare un piccolo acconto?',
-            ),
-            isExpanded: true,
-            items: const [
-              DropdownMenuItem(value: 'unknown', child: Text('Da verificare')),
-              DropdownMenuItem(
-                value: 'no',
-                child: Text('No, soglia solo sul totale annuo'),
+          if (knownMinimum case final Json saved)
+            Text(
+              (saved['minimum_cents'] as int) == 0
+                  ? 'Nessuna soglia di versamento'
+                  : 'Soglia annua ${euro(saved['minimum_cents'] as int)}${saved['inclusive'] == 1 ? ' inclusi' : ' esclusi'}',
+            )
+          else ...[
+            DropdownButtonFormField<String>(
+              initialValue: minimumChoice,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Qual è la soglia per l’intero anno?',
               ),
-              DropdownMenuItem(
-                value: 'yes',
-                child: Text('Sì, entro la soglia anche per l’acconto'),
+              items: const [
+                DropdownMenuItem(
+                  value: 'entry',
+                  child: Text('Il regolamento indica un importo'),
+                ),
+                DropdownMenuItem(
+                  value: 'none',
+                  child: Text('Ho verificato che non c’è una soglia'),
+                ),
+              ],
+              onChanged: (v) => update(() => minimumChoice = v!),
+            ),
+            if (minimumChoice == 'entry') ...[
+              const SizedBox(height: 12),
+              input(
+                'Soglia in euro',
+                value: minimum,
+                number: true,
+                set: (v) => update(() => minimum = v),
+                error: errors['minimum'],
+                help: 'Per un minimo annuo di 12 euro, scrivi 12.',
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: inclusive,
+                title: const Text('Anche un debito pari alla soglia è escluso'),
+                onChanged: (v) => update(() => inclusive = v == true),
               ),
             ],
-            onChanged: (v) => setState(
-              () => deferAdvance = v == 'unknown' ? null : v == 'yes',
+          ],
+          if (needsAdvanceRule)
+            DropdownButtonFormField<String>(
+              initialValue: deferAdvance == null
+                  ? 'unknown'
+                  : deferAdvance!
+                  ? 'yes'
+                  : 'no',
+              decoration: InputDecoration(
+                labelText: 'Si può rinviare l’acconto al saldo?',
+                errorText: errors['advance'],
+              ),
+              isExpanded: true,
+              items: const [
+                DropdownMenuItem(
+                  value: 'unknown',
+                  child: Text('Da verificare'),
+                ),
+                DropdownMenuItem(
+                  value: 'no',
+                  child: Text('No, la soglia riguarda solo l’importo annuo'),
+                ),
+                DropdownMenuItem(
+                  value: 'yes',
+                  child: Text('Sì, per un acconto entro la soglia'),
+                ),
+              ],
+              onChanged: (v) => update(
+                () => deferAdvance = v == 'unknown' ? null : v == 'yes',
+              ),
             ),
-          ),
-          input(
-            officialRate == null
-                ? 'Delibera o prospetto, pagina e riferimento'
-                : 'Regolamento, articolo sulla soglia',
-            set: (v) => source = v.trim(),
-          ),
+          const SizedBox(height: 12),
+          if (officialReference == null)
+            input(
+              knownMinimum == null || needsAdvanceRule
+                  ? 'Riferimento al regolamento'
+                  : 'Riferimento al prospetto',
+              set: (v) => update(() => source = v.trim()),
+              error: errors['source'],
+              help:
+                  'Inserisci un articolo, gli estremi dell’atto o il collegamento al documento ufficiale.',
+            ),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: checked,
             title: const Text(
-              'Ho verificato aliquota, soglia e condizioni nello stesso anno.',
+              'Ho verificato sulla fonte il dato che sto inserendo',
             ),
-            onChanged: (v) => setState(() => checked = v == true),
+            onChanged: (v) => setState(() {
+              checked = v == true;
+              errors.remove('confirm');
+            }),
           ),
+          if (errors['confirm'] case final String message) fieldError(message),
         ],
       ),
-      action: FilledButton(
-        onPressed: busy || !checked ? null : save,
-        child: const Text('Salva aliquota'),
+    ),
+    bottomNavigationBar: SafeArea(
+      minimum: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+      child: Align(
+        heightFactor: 1,
+        child: FilledButton(
+          onPressed: busy ? null : save,
+          child: const Text('Salva aliquota'),
+        ),
       ),
     ),
   );
 
+  Widget fieldError(String message) => Text(
+    message,
+    style: TextStyle(color: Theme.of(context).colorScheme.error),
+  );
+
   Future<void> choose() async {
     final selected = await chooseComune(context, widget.archive);
-    if (selected != null && mounted) {
-      setState(() {
-        comune = selected;
-        minimum = '';
-        deferAdvance = null;
-        key++;
-        checked = false;
-      });
-      await loadMinimum();
-    }
+    if (selected == null || !mounted) return;
+    update(() {
+      comune = selected;
+      knownMinimum = null;
+      minimum = '';
+    });
+    await loadSource();
   }
 
-  Future<void> openMef([Uri? source]) async {
+  Future<void> openSource(String? reference) async {
+    final parsed = Uri.tryParse(reference?.split(' · ').first ?? '');
     final uri =
-        source != null &&
-            source.scheme == 'https' &&
-            ['www1.finanze.gov.it', 'www.finanze.gov.it'].contains(source.host)
-        ? source
+        parsed != null &&
+            parsed.scheme == 'https' &&
+            ['www1.finanze.gov.it', 'www.finanze.gov.it'].contains(parsed.host)
+        ? parsed
         : mefIndex(year, comune!['code'] as String);
     try {
-      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-        throw StateError('Browser non disponibile.');
-      }
-    } catch (e) {
-      if (mounted)
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Prospetto ufficiale MEF'),
-            content: SelectableText(uri.toString()),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Chiudi'),
-              ),
-            ],
-          ),
-        );
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // The address remains copyable without a browser.
     }
+    if (mounted)
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Fonte ufficiale'),
+          content: SelectableText(uri.toString()),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Chiudi'),
+            ),
+          ],
+        ),
+      );
   }
 
   Future<void> save() async {
-    final r = officialRate ?? decimal(rate, precision: 3);
-    final m = decimal(minimum);
+    final r =
+        officialRate ??
+        decimal(rate.replaceFirst(RegExp(r'\s*%$'), ''), precision: 3);
+    final m =
+        knownMinimum?['minimum_cents'] as int? ??
+        (minimumChoice == 'none' ? 0 : decimal(minimum));
     final (min, max) = switch (scenario) {
       'productive_d' => (760, 1140),
       'main_home' => (0, 680),
@@ -764,24 +902,37 @@ class _ManualRateState extends State<ManualRate> {
       'farmland' => (0, 1060),
       _ => (0, 1140),
     };
-    if (comune == null ||
-        r == null ||
-        r < min ||
-        r > max ||
-        m == null ||
-        m > 4294967295 ||
-        source.length < 8 ||
-        localCase.length > 120 ||
-        (category.isNotEmpty &&
-            !RegExp(r'^[A-E]/\d{1,2}$').hasMatch(category))) {
-      await showProblem(
-        context,
-        StateError(
-          'Controlla Comune, categoria, aliquota, soglia e riferimento.',
-        ),
-      );
-      return;
-    }
+    final reference = [
+      if (officialReference != null) officialReference!,
+      if (source.isNotEmpty) source,
+    ].join(' · ');
+    setState(() {
+      errors.clear();
+      if (comune == null) errors['comune'] = 'Scegli il Comune dell’immobile.';
+      if (r == null || r < min || r > max)
+        errors['rate'] =
+            'Inserisci una percentuale tra ${percent(min)}% e ${percent(max)}%.';
+      if (m == null ||
+          m > 4294967295 ||
+          (m == 0 && knownMinimum == null && minimumChoice == 'entry')) {
+        errors['minimum'] =
+            'Inserisci la soglia in euro o indica che il regolamento non ne prevede una.';
+      }
+      if (reference.isEmpty)
+        errors['source'] = 'Indica la fonte ufficiale che hai consultato.';
+      if (!checked)
+        errors['confirm'] = 'Conferma di aver verificato il dato inserito.';
+      if (needsAdvanceRule && deferAdvance == null)
+        errors['advance'] = 'Verifica se il regolamento ammette il rinvio.';
+      if (category.isNotEmpty &&
+          !RegExp(r'^[A-E]/\d{1,2}$').hasMatch(category)) {
+        errors['category'] =
+            'Inserisci la categoria come in visura, ad esempio C/2.';
+      }
+      if (localCase.length > 120)
+        errors['condition'] = 'Usa un riferimento breve alla condizione.';
+    });
+    if (errors.isNotEmpty) return;
     setState(() => busy = true);
     try {
       await widget.archive.saveManual(
@@ -794,11 +945,13 @@ class _ManualRateState extends State<ManualRate> {
           if (localCase.isNotEmpty) 'local_special',
         }.toList(),
         localCase: localCase,
-        rate: r,
-        minimum: m,
-        inclusive: inclusive,
+        rate: r!,
+        minimum: m!,
+        inclusive: knownMinimum == null
+            ? inclusive
+            : knownMinimum!['inclusive'] == 1,
         deferAdvance: deferAdvance,
-        source: source,
+        source: reference,
       );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -1028,6 +1181,25 @@ class History extends StatefulWidget {
 }
 
 class _HistoryState extends State<History> {
+  String summary(Json calcolo) {
+    final parts = [
+      phaseLabel(calcolo['phase'] as String),
+      displayDate((calcolo['created'] as String).substring(0, 10)),
+    ];
+    try {
+      final result = jsonDecode(calcolo['result'] as String) as Json;
+      if (result['advance_mode'] case final String mode) {
+        if (result['ordinary_balance_total_cents'] case final int value) {
+          parts.add('Saldo ordinario ${euro(value)}');
+        }
+        if (advanceModes[mode] case final String label) parts.add(label);
+      }
+    } on FormatException {
+      // Preserve the history even if an old result cannot be previewed.
+    }
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) => PageBody(
     title: 'Storico',
@@ -1047,9 +1219,7 @@ class _HistoryState extends State<History> {
                     ListTile(
                       leading: const Icon(Icons.receipt_long_outlined),
                       title: Text('${c['first']} ${c['last']} · ${c['year']}'),
-                      subtitle: Text(
-                        '${phaseLabel(c['phase'] as String)} · ${(c['created'] as String).substring(0, 10)}',
-                      ),
+                      subtitle: Text(summary(c)),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => open(c),
                     ),
@@ -1079,6 +1249,12 @@ class _CalculationDetailState extends State<CalculationDetail> {
   late final result = jsonDecode(widget.calc['result'] as String) as Json;
   late final rows = (result['rows'] as List).cast<Json>();
   late final f24Rows = rows.where((r) => r['payment_line'] == true).toList();
+  bool get saldo => result['operation'] == 'saldo';
+  String? get advanceMode => result['advance_mode'] as String?;
+  int? get mainAmount =>
+      saldo && result.containsKey('ordinary_balance_total_cents')
+      ? result['ordinary_balance_total_cents'] as int?
+      : result['remaining_cents'] as int;
   bool get fiscalReady => verified && !registered;
   int get payable =>
       (result['payment_total_cents'] ?? result['remaining_cents']) as int;
@@ -1108,14 +1284,22 @@ class _CalculationDetailState extends State<CalculationDetail> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Calcolo salvato')),
     body: PageBody(
-      title: euro(result['remaining_cents'] as int),
+      title: mainAmount == null ? 'Saldo da verificare' : euro(mainAmount!),
       caption:
-          'Residuo al ${displayDate(result['as_of'] as String?)} · ${phaseLabel(result['operation'] as String)} ${result['year']}',
+          '${saldo ? 'Saldo ordinario' : phaseLabel(result['operation'] as String)} ${result['year']} · situazione al ${displayDate(result['as_of'] as String?)}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Panel(
             children: [
+              if (saldo) ...[
+                if (advanceMode != null) Text(advanceModes[advanceMode]!),
+                TextButton.icon(
+                  onPressed: busy ? null : changeAdvanceMode,
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Cambia modalità dell’acconto'),
+                ),
+              ],
               if (rows.isEmpty)
                 const Text(
                   'Nessuna imposta dovuta per le fattispecie rilevate.',
@@ -1130,9 +1314,24 @@ class _CalculationDetailState extends State<CalculationDetail> {
                         'Annuo ${euro(row['annual_cents'] as int)}',
                       if (row['advance_cents'] is int)
                         'Acconto calcolato ${euro(row['advance_cents'] as int)}',
-                      'Versato ${euro(row['paid_cents'] as int)}',
+                      if (!saldo || advanceMode == null)
+                        'Versato ${euro(row['paid_cents'] as int)}',
+                      if ((row['assumed_advance_cents'] as int? ?? 0) > 0)
+                        'Acconto assunto come versato ${euro(row['assumed_advance_cents'] as int)}',
+                      if ((row['declared_advance_cents'] as int? ?? 0) > 0)
+                        'Acconto dichiarato ${euro(row['declared_advance_cents'] as int)}',
+                      if ((row['documented_advance_cents'] as int? ?? 0) > 0)
+                        'Acconto con quietanza ${euro(row['documented_advance_cents'] as int)}',
+                      if (saldo &&
+                          advanceMode != null &&
+                          advanceMode != 'regular' &&
+                          row['remaining_cents'] !=
+                              row['ordinary_balance_cents'])
+                        'Residuo annuo ${euro(row['remaining_cents'] as int)}',
                       if ((row['ordinary_balance_cents'] as int? ?? 0) > 0)
                         'Saldo ordinario ${euro(row['ordinary_balance_cents'] as int)}',
+                      if ((row['advance_overpayment_cents'] as int? ?? 0) > 0)
+                        'Acconto eccedente ${euro(row['advance_overpayment_cents'] as int)}',
                       if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
                         'Acconto carente alla scadenza ${euro(row['advance_shortage_cents'] as int)}',
                       if ((row['advance_outstanding_cents'] as int? ?? 0) > 0)
@@ -1149,7 +1348,13 @@ class _CalculationDetailState extends State<CalculationDetail> {
                       if (row['manual'] == true) 'Aliquota manuale documentata',
                     ].join(' · '),
                   ),
-                  trailing: Text(euro(row['remaining_cents'] as int)),
+                  trailing: Text(
+                    saldo && advanceMode != null
+                        ? (row['ordinary_balance_cents'] is int
+                              ? euro(row['ordinary_balance_cents'] as int)
+                              : 'Da verificare')
+                        : euro(row['remaining_cents'] as int),
+                  ),
                 ),
             ],
           ),
@@ -1300,8 +1505,55 @@ class _CalculationDetailState extends State<CalculationDetail> {
     ),
   );
 
+  Future<void> changeAdvanceMode() async {
+    var choice = advanceMode ?? 'actual';
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Come hai versato l’acconto?'),
+          content: SizedBox(
+            width: 440,
+            child: AdvanceModeInput(
+              value: choice,
+              changed: (value) => update(() => choice = value),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, choice),
+              child: const Text('Ricalcola saldo'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    setState(() => busy = true);
+    try {
+      final current = await recalculate(advanceMode: selected);
+      if (current != null && mounted) {
+        Navigator.pushReplacement<void, void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CalculationDetail(widget.archive, current),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> priorRate(Json issue) async {
-    final rate = issue['rate'] as Json;
+    final rate = <String, dynamic>{
+      ...issue['rate'] as Json,
+      if (issue['code'] == 'advance_threshold_review') 'threshold_review': true,
+    };
     final saved = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -1321,7 +1573,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
     }
   }
 
-  Future<Json?> recalculate() async {
+  Future<Json?> recalculate({String? advanceMode}) async {
     final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
     final previous = snapshot['input'] as Json;
     final (request, fresh) = await calculateWithMef(
@@ -1331,14 +1583,18 @@ class _CalculationDetailState extends State<CalculationDetail> {
       widget.calc['phase'] as String,
       true,
       DateTime.now(),
-      previous['payments_confirmed'] == true,
+      advanceMode != null || previous['payments_confirmed'] == true,
       {},
+      advanceMode: advanceMode ?? previous['advance_mode'] as String?,
     );
     if (fresh['status'] != 'ok') {
       if (mounted)
         await showProblem(
           context,
-          StateError('Ricalcola dopo aver verificato i dati mancanti.'),
+          StateError(
+            diagnostics[(fresh['diagnostic'] as Json)['code']] ??
+                'Completa i dati del calcolo.',
+          ),
         );
       return null;
     }
@@ -1380,6 +1636,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
       true,
       DateTime.now(),
       paymentsConfirmed: previous['payments_confirmed'] == true,
+      advanceMode: previous['advance_mode'] as String?,
     );
     final fresh = await engine('calculate', request);
     return fresh['status'] == 'ok' &&

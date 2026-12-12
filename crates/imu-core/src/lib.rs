@@ -34,6 +34,14 @@ enum Operation {
     Saldo,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum AdvanceMode {
+    Regular,
+    Actual,
+    Irregular,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Asset {
@@ -86,6 +94,8 @@ struct Payment {
     cents: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     principal_confirmed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    documented: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -102,6 +112,8 @@ struct Request {
     payments: Vec<Payment>,
     #[serde(default)]
     payments_confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advance_mode: Option<AdvanceMode>,
 }
 
 #[derive(Deserialize)]
@@ -757,6 +769,9 @@ fn calculate(mut req: Request) -> Result<Value> {
             b.phase as u8,
         ))
     });
+    if req.advance_mode.is_some() && req.operation != Operation::Saldo {
+        return Err(invalid("advance_mode"));
+    }
     let candidate_months = months(&req)?;
     let assessed = assess(&req, &candidate_months)?;
     let rates = Rates::new(&req.bundle.rates, &req.manual_rates);
@@ -781,7 +796,14 @@ fn calculate(mut req: Request) -> Result<Value> {
             .map(|p| (p.comune.as_str(), p.tributo.as_str())),
     );
     let due_date = day(req.year, 6, 16);
+    let regular = req.advance_mode == Some(AdvanceMode::Regular);
+    let advance_registered = req.payments.iter().any(|p| {
+        p.date <= req.as_of
+            && (p.phase == Operation::Acconto
+                || (p.phase == Operation::Annual && p.date <= due_date))
+    });
     let mut total = 0i64;
+    let mut ordinary_total = Some(0i64);
     let mut payment_total = 0i64;
     let mut rows = Vec::new();
     let mut threshold_issue = None;
@@ -856,6 +878,12 @@ fn calculate(mut req: Request) -> Result<Value> {
         let unallocated = relevant.clone().any(|p| {
             p.date < day(req.year, 1, 1) || (p.phase == Operation::Annual && p.date > due_date)
         });
+        let documented_advance = relevant
+            .clone()
+            .filter(as_advance)
+            .filter(|p| p.documented)
+            .map(|p| p.cents)
+            .sum::<i64>();
         let paid: i64 = relevant.map(|p| p.cents).sum();
         let due = if req.operation == Operation::Acconto {
             advance
@@ -869,14 +897,38 @@ fn calculate(mut req: Request) -> Result<Value> {
         };
         let missing_rate = ledger.missing_prior.contains(comune);
         let missing = missing_rate || threshold_review;
-        let shortage = (!missing && req.as_of > due_date && req.operation != Operation::Annual)
-            .then_some((advance - timely).max(0));
+        if req.advance_mode == Some(AdvanceMode::Actual)
+            && !advance_registered
+            && !missing
+            && advance > 0
+        {
+            return Err(blocked("advance_payments_missing", "advance_mode", None));
+        }
+        if regular
+            && (unallocated
+                || paid_advance != timely
+                || (!missing && advance_registered && timely != advance))
+        {
+            return Err(blocked("advance_mode_conflict", "advance_mode", None));
+        }
+        let assumed = if regular && !missing && !advance_registered {
+            advance
+        } else {
+            0
+        };
+        let credited_advance = known_advance + assumed;
+        let shortage =
+            (!regular && !missing && req.as_of > due_date && req.operation != Operation::Annual)
+                .then_some((advance - timely).max(0));
         let balance = (!missing && req.operation == Operation::Saldo)
-            .then_some((annual - known_advance.max(advance) - (paid - paid_advance)).max(0));
+            .then_some((annual - credited_advance.max(advance) - (paid - paid_advance)).max(0));
+        if req.operation == Operation::Saldo {
+            ordinary_total = ordinary_total.zip(balance).map(|(total, row)| total + row);
+        }
         let outstanding_advance = shortage
             .filter(|_| !unallocated_advance)
             .map(|due| (due - (known_advance - timely)).max(0));
-        let reconciled = matched_paid - paid_advance + known_advance;
+        let reconciled = matched_paid - paid_advance + credited_advance;
         let remaining = (due - reconciled).max(0);
         let participating = if req.operation == Operation::Acconto {
             prior
@@ -918,7 +970,7 @@ fn calculate(mut req: Request) -> Result<Value> {
                         && (paid_advance == 0 || req.payments_confirmed)
                 }
                 Operation::Saldo => {
-                    req.payments_confirmed
+                    (regular || req.payments_confirmed)
                         && !missing
                         && req.as_of >= day(req.year, 10, 28)
                         && req.as_of <= saldo_date
@@ -937,8 +989,11 @@ fn calculate(mut req: Request) -> Result<Value> {
             "threshold_review":threshold_review,
             "due_cents":due,"paid_cents":matched_paid,"remaining_cents":remaining,"excess_cents":(matched_paid-due).max(0),
             "advance_shortage_cents":shortage,"advance_outstanding_cents":outstanding_advance,
+            "advance_overpayment_cents":(!missing && req.operation==Operation::Saldo).then_some((known_advance-advance).max(0)),
+            "assumed_advance_cents":assumed,"declared_advance_cents":paid_advance-documented_advance,
+            "documented_advance_cents":documented_advance,
             "ordinary_balance_cents":balance,"payment_cents":payable,
-            "saldo_due_cents":balance.map(|_| (annual - known_advance.max(advance)).max(0)),
+            "saldo_due_cents":balance.map(|_| (annual - credited_advance.max(advance)).max(0)),
             "advance_late_unallocated":unallocated_advance,
             "advance_count":prior.map(|p|p.assets.len()),"advance_deduction_cents":advance_deduction,
             "unallocated_payment":unallocated,
@@ -950,7 +1005,9 @@ fn calculate(mut req: Request) -> Result<Value> {
     Ok(
         json!({"status":"ok","core":env!("CARGO_PKG_VERSION"),"input_digest":digest(&req),
         "bundle_digest":digest(&req.bundle),"year":req.year,"operation":req.operation,"as_of":req.as_of,
-        "rows":rows,"trace":ledger.trace,"remaining_cents":total,"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
+        "rows":rows,"trace":ledger.trace,"remaining_cents":total,
+        "advance_mode":req.advance_mode,
+        "ordinary_balance_total_cents":if req.operation==Operation::Saldo {ordinary_total} else {None},"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
         "rounding_source":req.bundle.rounding_source,"installments_source":req.bundle.installments_source,
         "prior_rate_diagnostic":ledger.prior_issue,"threshold_diagnostic":threshold_issue}),
     )

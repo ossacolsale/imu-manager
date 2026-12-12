@@ -307,3 +307,67 @@ fn ravvedimento_tra_due_tassi_con_acconto_parziale() {
     input["payload"]["input"]["assessment_notified"] = json!(true);
     assert_eq!(run(&input)["diagnostic"]["code"], "assessment");
 }
+
+#[test]
+fn saldo_con_acconto_assunto_o_effettivo() {
+    let mut input = request();
+    input["payload"]["payments_confirmed"] = json!(false);
+    input["payload"]["advance_mode"] = json!("regular");
+    input["payload"]["payments"] = json!([]);
+    let regular = run(&input);
+    assert_eq!(regular["ordinary_balance_total_cents"], 47900);
+    assert_eq!(regular["remaining_cents"], 47900);
+    assert_eq!(regular["payment_candidate"], true);
+    assert_eq!(regular["rows"][0]["paid_cents"], 0);
+    assert_eq!(regular["rows"][0]["assumed_advance_cents"], 47900);
+    assert!(regular["rows"][0]["advance_shortage_cents"].is_null());
+
+    input["payload"]["payments"] = request()["payload"]["payments"].clone();
+    input["payload"]["payments"][0]["documented"] = json!(true);
+    let documented = run(&input);
+    assert_eq!(documented["rows"][0]["documented_advance_cents"], 47900);
+    assert_eq!(documented["rows"][0]["assumed_advance_cents"], 0);
+    assert_eq!(documented["payment_total_cents"], 47900);
+
+    input["payload"]["payments"][0]["cents"] = json!(40000);
+    assert_eq!(run(&input)["diagnostic"]["code"], "advance_mode_conflict");
+    input["payload"]["advance_mode"] = json!("actual");
+    input["payload"]["payments_confirmed"] = json!(true);
+    let partial = run(&input);
+    assert_eq!(partial["payment_total_cents"], 47900);
+    assert_eq!(partial["remaining_cents"], 55800);
+    assert_eq!(partial["rows"][0]["advance_outstanding_cents"], 7900);
+
+    input["payload"]["payments"][0]["cents"] = json!(50000);
+    input["payload"]["payments"][0]["documented"] = json!(false);
+    let excess = run(&input);
+    assert_eq!(excess["payment_total_cents"], 45800);
+    assert_eq!(excess["rows"][0]["declared_advance_cents"], 50000);
+    assert_eq!(excess["rows"][0]["advance_overpayment_cents"], 2100);
+
+    input["payload"]["advance_mode"] = json!("regular");
+    input["payload"]["payments"][0]["cents"] = json!(47900);
+    input["payload"]["payments"][0]["date"] = json!("2026-06-17");
+    assert_eq!(run(&input)["diagnostic"]["code"], "advance_mode_conflict");
+
+    input["payload"]["payments"] = json!([]);
+    input["payload"]["advance_mode"] = json!("actual");
+    assert_eq!(
+        run(&input)["diagnostic"]["code"],
+        "advance_payments_missing"
+    );
+    input["payload"]["advance_mode"] = json!("irregular");
+    let omitted = run(&input);
+    assert_eq!(omitted["remaining_cents"], 95800);
+    assert_eq!(omitted["rows"][0]["advance_outstanding_cents"], 47900);
+    assert_eq!(omitted["payment_total_cents"], 47900);
+
+    input["payload"]["advance_mode"] = json!("regular");
+    input["payload"]["bundle"]["rates"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|r| r["year"] != 2025);
+    let unknown = run(&input);
+    assert!(unknown["ordinary_balance_total_cents"].is_null());
+    assert_eq!(unknown["payment_candidate"], false);
+}

@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import '../native/engine.dart';
 import '../imu/mef.dart';
+import '../imu/mef_parser.dart';
 import '../assets/shares.dart';
 import '../people/fiscal_code.dart';
 
@@ -159,9 +160,21 @@ const _publicSchema = [
 ];
 
 class Archive {
-  Archive._(this.root, this.location, this._private, this._public, this.bundle);
+  Archive._(
+    this.root,
+    this.location,
+    this._private,
+    this._public,
+    this.bundle,
+    this.regulationCopies,
+  );
   final Directory root;
-  late final mef = MefRates(location, legacy: root);
+  final Json regulationCopies;
+  late final mef = MefRates(
+    location,
+    legacy: root,
+    regulationCopies: regulationCopies,
+  );
   final Directory location;
   final _Db _private;
   final _Db _public;
@@ -258,6 +271,10 @@ class Archive {
         private,
         public,
         jsonDecode(bundleText) as Json,
+        jsonDecode(
+              await rootBundle.loadString('assets/mef-regulation-copies.json'),
+            )
+            as Json,
       );
     } catch (_) {
       await public.close();
@@ -481,6 +498,7 @@ class Archive {
           true,
           date,
           paymentsConfirmed: input['payments_confirmed'] == true,
+          advanceMode: input['advance_mode'] as String?,
         );
         final current = await engine('calculate', request);
         if (current['status'] != 'ok' ||
@@ -1167,6 +1185,10 @@ class Archive {
   });
 
   Future<Json?> municipalityMinimum(int year, String comune) async {
+    final acquired = await mef.cached(year, comune);
+    if (acquired?['regulation'] case final Json regulation
+        when regulation['minimum_cents'] is int)
+      return regulation;
     final entries = await _private.rows(
       'SELECT DISTINCT minimum_cents,inclusive,defer_advance FROM aliquota_locale WHERE year=? AND comune=? AND tombstone=0',
       [year, comune],
@@ -1217,6 +1239,7 @@ class Archive {
     bool complete,
     DateTime date, {
     bool paymentsConfirmed = false,
+    String? advanceMode,
   }) => _private.transaction(() async {
     final start = '$year-01-01';
     final end = operation == 'acconto' ? '$year-07-01' : '${year + 1}-01-01';
@@ -1388,29 +1411,43 @@ class Archive {
           continue;
         final minimum = await municipalityMinimum(y, code);
         if (minimum == null) continue;
-        for (final entry in rates.entries) {
-          imported.add({
-            'year': y,
-            'comune': code,
-            'scenario': entry.key,
-            'per_100000': entry.value,
-            'minimum': {
-              'cents': minimum['minimum_cents'],
-              'inclusive': minimum['inclusive'] == 1,
-              if (minimum['defer_advance'] != null)
-                'defer_advance': minimum['defer_advance'] == 1,
-            },
-            'source': [
-              data!['source'],
-              if (data['effective_source'] != null) data['effective_source'],
-              if (data['effective_publication'] ?? data['published']
-                  case final String date)
-                'pubblicato il $date',
-              if (data['effective_sha256'] ?? data['sha256']
-                  case final String digest)
-                'SHA-256 $digest',
-            ].join(' · '),
-          });
+        // A broad default must never cover a category with unresolved conditions.
+        final categories = assets
+            .where((a) => a['comune'] == code)
+            .map((a) => a['category'] as String)
+            .toSet();
+        final evidence = data!;
+        for (final scenario in rates.keys) {
+          for (final category in categories) {
+            final value = mefRate(evidence, scenario, category);
+            if (value == null) continue;
+            imported.add({
+              'year': y,
+              'comune': code,
+              'scenario': scenario,
+              if (category.isNotEmpty) 'category': category,
+              'per_100000': value,
+              'minimum': {
+                'cents': minimum['minimum_cents'],
+                'inclusive': minimum['inclusive'] == 1,
+                if (minimum['defer_advance'] != null)
+                  'defer_advance': minimum['defer_advance'] == 1,
+              },
+              'source': [
+                evidence['source'],
+                if (evidence['effective_source'] != null)
+                  evidence['effective_source'],
+                if (evidence['effective_publication'] ?? evidence['published']
+                    case final String date)
+                  'pubblicato il $date',
+                if (evidence['effective_sha256'] ?? evidence['sha256']
+                    case final String digest)
+                  'SHA-256 $digest',
+                if (minimum['source'] case final String reference)
+                  'Soglia $reference${minimum['article'] == null ? '' : ' · art. ${minimum['article']}'}',
+              ].join(' · '),
+            });
+          }
         }
       }
     }
@@ -1435,6 +1472,8 @@ class Archive {
       'subject': persona,
       'complete': complete,
       'payments_confirmed': paymentsConfirmed,
+      if (operation == 'saldo' && advanceMode != null)
+        'advance_mode': advanceMode,
       'assets': assets,
       'manual_rates': manual,
       'payments': payments
@@ -1443,6 +1482,8 @@ class Archive {
               for (final k in ['comune', 'tributo', 'phase', 'date']) k: r[k],
               'cents': r['principal_cents'] ?? r['cents'],
               if (r['principal_cents'] != null) 'principal_confirmed': true,
+              if ((r['receipt'] as String?)?.trim().isNotEmpty == true)
+                'documented': true,
             },
           )
           .toList(),

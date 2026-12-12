@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imu_manager/main.dart';
+import 'package:imu_manager/imu/calculations.dart';
+import 'package:imu_manager/imu/mef_parser.dart';
 import 'package:imu_manager/native/engine.dart';
 import 'package:imu_manager/reports/documents.dart';
 import 'package:imu_manager/reports/f24.dart';
@@ -115,7 +117,9 @@ void main() {
     await tester.ensureVisible(amount);
     await tester.enterText(amount, '479,00');
     await tap('Registra');
-    await tap('Confermo che i versamenti elencati sono completi.');
+    await visible(
+      'Abbiamo trovato acconti registrati. Il calcolo propone di usarli.',
+    );
     final selected = (await db.people()).single['id'] as String;
     final proposed = await db.assemble(
       selected,
@@ -627,6 +631,190 @@ void main() {
         expect((await migrated.history()).single['id'], 'calcolo-v3');
         await migrated.close();
       }
+    },
+  );
+  testWidgets(
+    'Acireale offline, recupero cache, saldo ordinario e azioni esplicite',
+    (tester) async {
+      final path = Platform.environment['IMU_TEST_ACIREALE'];
+      final root = await Directory.systemTemp.createTemp('imu-v041-synthetic-');
+      final db = await Archive.open(root);
+      addTearDown(() async {
+        await db.close();
+        await root.delete(recursive: true);
+      });
+      await db.savePerson({
+        'first': 'Mario',
+        'last': 'Rossi',
+        'cf': 'RSSMRA80A01H501U',
+        'born': '1980-01-01',
+        'sex': 'M',
+        'birth_place': 'Roma',
+        'birth_province': 'RM',
+        'birth_code': 'H501',
+      });
+      final person = (await db.people()).single;
+      final id = person['id'] as String;
+      final asset = <String, dynamic>{
+        'label': 'Garage sintetico',
+        'comune': path == null ? 'F205' : 'A028',
+        'kind': 'fabbricato',
+        'category': 'C/2',
+        'income_cents': 50000,
+        'valid_from': '2026-01-01',
+      };
+      final title = <String, dynamic>{
+        'persona': id,
+        'right_type': 'ownership',
+        'numerator': 1,
+        'denominator': 1,
+        'valid_from': '2026-01-01',
+        'usage': 'available',
+        'confirmed': 0,
+        'changed': 0,
+      };
+      await db.saveHolding(asset, title);
+      if (path != null) {
+        await db.mef.directory.create();
+        for (final year in [2026, 2025]) {
+          final payload =
+              jsonDecode(await File('$path/$year-A028.json').readAsString())
+                  as Json;
+          final local = File('${db.mef.directory.path}/$year-A028.json');
+          final previous = {...payload, 'status': 'interpretation'}
+            ..remove('parser_version')
+            ..remove('rates')
+            ..remove('variants')
+            ..remove('restrictions')
+            ..remove('regulation');
+          await local.writeAsString(jsonEncode(previous));
+          final updated = (await db.mef.cached(year, 'A028'))!;
+          expect(updated['parser_version'], 2);
+          expect(mefRate(updated, 'ordinary', 'C/2'), 1060);
+          expect(mefRate(updated, 'productive_d', 'D/3'), 760);
+          expect(mefRate(updated, 'ordinary', 'C/1'), isNull);
+          expect(
+            unresolvedMef(updated, 'ordinary', 'A/2'),
+            contains('Assimilazione'),
+          );
+          final minimum = payload['regulation'] as Json;
+          expect(minimum['minimum_cents'], 1200);
+          expect(minimum['inclusive'], 1);
+          expect(minimum['publication_year'], 2020);
+          expect(minimum['article'], '12');
+          await local.writeAsString(
+            jsonEncode({...updated, 'regulation': minimum}),
+          );
+        }
+      }
+      final (request, result) = await calculateWithMef(
+        db,
+        id,
+        2026,
+        'saldo',
+        true,
+        DateTime(2026, 12, 12),
+        false,
+        {},
+        advanceMode: 'regular',
+      );
+      expect(
+        result['payment_total_cents'],
+        path != null ? 44500 : 47900,
+        reason: jsonEncode(result),
+      );
+      expect(
+        (result['rows'] as List).single['assumed_advance_cents'],
+        path != null ? 44500 : 47900,
+      );
+      expect((await db.paymentsFor(id, 2026)), isEmpty);
+      await db.saveCalculation(request, result);
+      expect(
+        jsonDecode(
+          (await db.history()).single['request'] as String,
+        )['input']['advance_mode'],
+        'regular',
+      );
+      final official = await officialF24([(result, person)]);
+      expect(ascii.decode(official.take(4).toList()), '%PDF');
+      if (Platform.environment['IMU_TEST_OUTPUT'] case final String output) {
+        await File('$output/saldo-ordinario.pdf').writeAsBytes(official);
+      }
+      if (path != null) {
+        await db.saveHolding({
+          ...asset,
+          'label': 'Negozio sintetico',
+          'category': 'C/1',
+        }, title);
+        final blocked = await engine(
+          'calculate',
+          await db.assemble(
+            id,
+            2026,
+            'saldo',
+            true,
+            DateTime(2026, 12, 12),
+            advanceMode: 'regular',
+          ),
+        );
+        expect(blocked['diagnostic']['rate']['category'], 'C/1');
+      }
+
+      await tester.pumpWidget(ImuManager(Future.value(db)));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Opzioni'));
+      await tap(find.text('Aliquota manuale'));
+      await tap(find.text('Salva aliquota'));
+      expect(find.text('Scegli il Comune dell’immobile.'), findsOneWidget);
+      expect(
+        find.textContaining('Inserisci una percentuale tra'),
+        findsOneWidget,
+      );
+      await tap(find.text('Scegli il Comune'));
+      await tester.enterText(find.byType(TextField).last, 'F205');
+      await tester.pumpAndSettle();
+      await tap(find.text('MILANO (MI)'));
+      final rate = find.widgetWithText(
+        TextFormField,
+        'Qual è l’aliquota in percentuale?',
+      );
+      await tester.ensureVisible(rate);
+      await tester.enterText(rate, '1,14');
+      await tester.pumpAndSettle();
+      final source = find.widgetWithText(
+        TextFormField,
+        'Riferimento al prospetto',
+      );
+      await tester.ensureVisible(source);
+      await tester.enterText(source, 'Art. 7');
+      await tester.pumpAndSettle();
+      await tap(
+        find.text('Ho verificato sulla fonte il dato che sto inserendo'),
+      );
+      await tap(find.text('Salva aliquota'));
+      await tap(find.text('Immobili'));
+      await tap(find.text('Garage sintetico'));
+      await tap(find.byTooltip('Modifica nome dell’immobile'));
+      await tester.enterText(
+        find.byType(TextFormField).last,
+        'Garage rinominato',
+      );
+      await tap(find.text('Salva nome'));
+      expect(find.text('Garage rinominato'), findsOneWidget);
+      expect(
+        (await db.properties()).any(
+          (row) => row['label'] == 'Garage rinominato',
+        ),
+        true,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     },
   );
 }

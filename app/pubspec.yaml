@@ -1,7 +1,7 @@
 name: imu_manager
 description: IMU Manager, archivio e calcolo IMU locale.
 publish_to: none
-version: 0.4.0+4
+version: 0.4.1+5
 environment:
   sdk: ^3.10.0
 dependencies:

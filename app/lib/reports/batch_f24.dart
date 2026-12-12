@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../imu/calculations.dart';
+import '../imu/advance_mode.dart';
 import '../imu/presentation.dart';
 import '../native/engine.dart';
 import '../people/picker.dart';
@@ -26,6 +27,7 @@ class _BatchF24State extends State<BatchF24> {
   late int year = defaultYear(DateTime.now());
   late String phase = defaultPhase(DateTime.now());
   String format = 'pdf';
+  String? advanceMode;
   bool fresh = false, verified = false, busy = false;
   final outcomes = <String, String>{};
 
@@ -82,6 +84,18 @@ class _BatchF24State extends State<BatchF24> {
             value: fresh,
             onChanged: busy ? null : (v) => setState(() => fresh = v),
           ),
+          if (fresh && phase == 'saldo') ...[
+            AdvanceModeInput(
+              value: advanceMode ?? 'regular',
+              changed: busy
+                  ? null
+                  : (value) => setState(() => advanceMode = value),
+            ),
+            if (advanceMode == null)
+              const Text(
+                'Quando sono presenti acconti registrati, vengono usati gli importi effettivi.',
+              ),
+          ],
           if (fresh)
             CheckboxListTile(
               title: const Text(
@@ -179,6 +193,14 @@ class _BatchF24State extends State<BatchF24> {
               date,
               true,
               attempts,
+              advanceMode: phase == 'saldo'
+                  ? advanceMode ??
+                        recommendedAdvanceMode(
+                          await widget.archive.paymentsFor(id, year),
+                          year,
+                          civil(date),
+                        )
+                  : null,
             );
             result = calculated;
             if (result['status'] == 'ok')
@@ -204,6 +226,7 @@ class _BatchF24State extends State<BatchF24> {
               true,
               date,
               paymentsConfirmed: prior['payments_confirmed'] == true,
+              advanceMode: prior['advance_mode'] as String?,
             );
             final current = await engine('calculate', request);
             if (result['core'] != current['core'] ||
