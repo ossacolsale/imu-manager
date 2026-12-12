@@ -22,7 +22,7 @@ pub unsafe extern "C" fn imu_call_v1(input: *const u8, len: usize, out: *mut Imu
         data: ptr::null_mut(),
         len: 0,
     });
-    if input.is_null() || len == 0 || len > 2 * 1024 * 1024 {
+    if input.is_null() || len == 0 || len > 128 * 1024 * 1024 {
         return 1;
     }
     let Ok(bytes) = catch_unwind(|| imu_core::call(slice::from_raw_parts(input, len))) else {

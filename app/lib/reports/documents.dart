@@ -53,7 +53,7 @@ Future<Uint8List> analytical(
           pw.Padding(
             padding: const pw.EdgeInsets.only(bottom: 8),
             child: pw.Text(
-              '${r['comune']} / ${r['tributo']} · Annuo ${euro(r['annual_cents'] as int)}'
+              '${r['comune']} / ${r['tributo']} · Dovuto ${euro(r['due_cents'] as int)}'
               ' · Versato ${euro(r['paid_cents'] as int)} · Residuo ${euro(r['remaining_cents'] as int)}'
               '${r['manual'] == true ? ' · aliquota manuale' : ''}',
               style: style,

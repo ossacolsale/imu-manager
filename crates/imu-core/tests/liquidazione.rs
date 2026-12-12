@@ -6,7 +6,7 @@ fn request() -> Value {
         serde_json::from_str(include_str!("../../../app/assets/rules.json")).unwrap();
     json!({"protocol":1,"op":"calculate","payload":{
         "bundle":bundle,"year":2026,"operation":"saldo","as_of":"2026-12-11",
-        "subject":"sintetico","complete":true,"assets":[{
+        "subject":"sintetico","complete":true,"payments_confirmed":true,"assets":[{
             "id":"a","comune":"F205","regime":"imu","usage":"available",
             "circumstances_confirmed":true,"category":"A/2","income_cents":50000,
             "right":"ownership","numerator":1,"denominator":1,
@@ -31,8 +31,13 @@ fn conguaglio_con_acconto_effettivo() {
     assert_eq!(result["rows"][0]["advance_cents"], 47900);
     assert_eq!(result["remaining_cents"], 47900);
     assert_eq!(result["payment_candidate"], true);
+    input["payload"]["payments"][0]["phase"] = json!("annual");
+    assert_eq!(run(&input)["remaining_cents"], 47900);
     input["payload"]["payments"] = json!([]);
-    assert_eq!(run(&input)["payment_candidate"], false);
+    let missing = run(&input);
+    assert_eq!(missing["payment_candidate"], false);
+    assert_eq!(missing["rows"][0]["advance_shortage_cents"], 47900);
+    assert_eq!(missing["rows"][0]["ordinary_balance_cents"], 47900);
 }
 
 #[test]
@@ -43,9 +48,12 @@ fn riduzione_quota_e_esenzione() {
     let a = &mut input["payload"]["assets"][0];
     a["usage"] = json!("agreed_rent");
     a["denominator"] = json!(2);
+    assert_eq!(run(&input)["diagnostic"]["code"], "missing_rate");
+    input["payload"]["assets"][0]["facts"] = json!(["tenant_main"]);
     // 84.000 × 0,0073 × 0,75 × 0,5 = 229,95.
     assert_eq!(run(&input)["remaining_cents"], 23000);
     input["payload"]["assets"][0]["usage"] = json!("main_home");
+    input["payload"]["assets"][0]["facts"] = json!([]);
     assert_eq!(run(&input)["remaining_cents"], 0);
 }
 
@@ -68,4 +76,130 @@ fn soglia_e_protocollo_chiuso() {
     assert_eq!(run(&input)["rows"][0]["annual_cents"], 0);
     input["extra"] = json!(true);
     assert_eq!(run(&input)["status"], "invalid");
+}
+
+#[test]
+fn torino_gruppo_d_terreni_aree_e_soglia() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    let a = &mut p["assets"][0];
+    a["comune"] = json!("L219");
+    a["category"] = json!("D/1");
+    a["income_cents"] = json!(100000);
+    let result = run(&input);
+    // 1.000 × 1,05 × 65 = 68.250. Stato 0,76%, Comune 0,30%.
+    assert_eq!(result["rows"][0]["tributo"], "3925");
+    assert_eq!(result["rows"][0]["annual_cents"], 51900);
+    assert_eq!(result["rows"][1]["tributo"], "3930");
+    assert_eq!(result["rows"][1]["annual_cents"], 20500);
+    input["payload"]["assets"][0]["income_cents"] = json!(2200);
+    // I due righi sono entrambi sotto €12, il totale esatto è €15,9159.
+    assert_eq!(run(&input)["remaining_cents"], 1600);
+    let p = &mut input["payload"];
+    p["assets"][0]["kind"] = json!("terreno");
+    p["assets"][0]["category"] = json!("");
+    p["assets"][0]["income_cents"] = json!(4000);
+    let mut area = p["assets"][0].clone();
+    area["id"] = json!("b");
+    area["kind"] = json!("area");
+    area["income_cents"] = json!(1_000_000);
+    p["assets"].as_array_mut().unwrap().push(area);
+    let result = run(&input);
+    assert_eq!(result["rows"][0]["annual_cents"], 7200);
+    assert_eq!(result["rows"][1]["annual_cents"], 9600);
+}
+
+#[test]
+fn detrazione_abitazione_e_pertinenza() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["assets"][0]["category"] = json!("A/1");
+    p["assets"][0]["usage"] = json!("main_home");
+    let mut garage = p["assets"][0].clone();
+    garage["id"] = json!("g");
+    garage["category"] = json!("C/6");
+    garage["usage"] = json!("appurtenance");
+    garage["main_home_id"] = json!("a");
+    garage["income_cents"] = json!(10000);
+    p["assets"].as_array_mut().unwrap().push(garage);
+    p["payments"][0]["tributo"] = json!("3912");
+    p["payments"][0]["cents"] = json!(24300);
+    let result = run(&input);
+    // (84.000 + 16.800) × 0,0068 − 200 = 485,44. Primo semestre 242,72.
+    assert_eq!(result["rows"][0]["annual_cents"], 48500);
+    assert_eq!(result["rows"][0]["deduction_cents"], 10000);
+    assert_eq!(result["rows"][0]["count"], 2);
+    assert_eq!(result["remaining_cents"], 24200);
+    input["payload"]["assets"][0]["included_appurtenances"] = json!(["C/6"]);
+    assert_eq!(run(&input)["diagnostic"]["code"], "appurtenance_limit");
+}
+
+#[test]
+fn trasferimento_paritario_e_quota_incrementale() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    p["assets"][0]["denominator"] = json!(2);
+    p["assets"][0]["until"] = json!("2026-04-16");
+    let mut next = p["assets"][0].clone();
+    next["from"] = json!("2026-04-16");
+    next["until"] = Value::Null;
+    next["denominator"] = json!(1);
+    next["transfer_in"] = json!(true);
+    p["assets"].as_array_mut().unwrap().push(next);
+    let result = run(&input);
+    // 3 mesi al 50% e 9 al 100%, totale esatto 837,90.
+    assert_eq!(result["remaining_cents"], 83800);
+    assert_eq!(result["rows"][0]["count"], 1);
+    input["payload"]["assets"].as_array_mut().unwrap().remove(0);
+    assert_eq!(run(&input)["remaining_cents"], 71800);
+}
+
+#[test]
+fn acconto_solo_con_aliquota_precedente() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("acconto");
+    p["as_of"] = json!("2026-06-11");
+    p["assets"][0]["comune"] = json!("H501");
+    p["payments"] = json!([]);
+    p["manual_rates"] = json!([{"year":2025,"comune":"H501","scenario":"ordinary",
+        "category":"A/2","per_100000":900,"minimum":{"cents":1200,"inclusive":false},
+        "source":"Valori sintetici per verifica del protocollo"}]);
+    let result = run(&input);
+    assert_eq!(result["rows"][0]["annual_cents"], Value::Null);
+    assert_eq!(result["remaining_cents"], 37800);
+    assert_eq!(result["rows"][0]["acconto"], true);
+}
+
+#[test]
+fn catalogo_e_selettore_comunale() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    for index in 0..2100 {
+        let code = format!(
+            "{}{:03}",
+            char::from(b'M' + (index / 1000) as u8),
+            index % 1000
+        );
+        p["bundle"]["rates"].as_array_mut().unwrap().push(json!({
+            "year":2026,"comune":code,"scenario":"ordinary","per_100000":860,
+            "minimum_euros":12,"source":"Voce sintetica del catalogo di prova"
+        }));
+    }
+    p["assets"][0]["facts"] = json!(["historic", "local_special"]);
+    p["assets"][0]["local_case"] = json!("vincolo documentato");
+    p["manual_rates"] = json!([{"year":2026,"comune":"F205","scenario":"ordinary",
+        "category":"A/2","local_case":"vincolo documentato","requires":["historic","local_special"],
+        "per_100000":750,"minimum_euros":12,"source":"Parametro sintetico di prova"}]);
+    let result = run(&input);
+    // 84.000 × 50% di base × 0,75% di aliquota locale.
+    assert_eq!(result["remaining_cents"], 31500);
+    input["payload"]["assets"][0]["local_case"] = json!("altro vincolo");
+    assert_eq!(run(&input)["diagnostic"]["code"], "missing_rate");
 }

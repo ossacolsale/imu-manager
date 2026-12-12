@@ -12,7 +12,9 @@ Installa Rust, Flutter stabile con supporto desktop Linux, CMake, Clang, Ninja, 
 
 `./imu build` crea il bundle in `app/build/linux/<arch>/release/bundle`. Il primo build scarica le dipendenze. L’app installata lavora offline. `IMU_DATA_DIR` può indicare una cartella dati alternativa per le prove.
 
-Apri **Aggiungi un immobile** e segui le domande. In **Calcolo** scegli persona, anno e rata. Da **Storico** puoi riaprire un risultato, esportare il prospetto e registrare un versamento. Il menu dell’archivio offre backup e ripristino locali. Il modello F24 compilato viene esportato come anteprima contrassegnata, senza codice fiscale. Lo stato fiscale e il perimetro di emissione sono in [docs/COVERAGE.md](docs/COVERAGE.md).
+Apri **Aggiungi un immobile** e segui le domande. In **Calcolo** puoi registrare l’acconto dalla ricevuta anche senza un calcolo precedente, poi selezionare **Saldo** per una persona o per tutti i contribuenti. Quando la verifica fiscale è completa, **Copia righi F24** rende disponibili i dati per l’home banking. Il PDF F24 resta un’anteprima. In **Storico** trovi i risultati e i prospetti analitici.
+
+L’apertura migra gli archivi esistenti. Il menu dell’archivio offre backup e ripristino locali. Il perimetro fiscale e i blocchi sono in [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Verifiche mirate
 

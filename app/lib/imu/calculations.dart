@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../assets/holdings.dart';
 import '../native/engine.dart';
 import '../reports/documents.dart';
@@ -10,7 +12,7 @@ const diagnostics = {
   'incomplete_scope':
       'Aggiungi i periodi di possesso e conferma che il patrimonio è completo.',
   'unsupported_regime':
-      'Il Comune applica un altro regime o il dato territoriale e catastale non copre il periodo.',
+      'Il Comune e il regime fiscale del periodo richiedono una verifica.',
   'regime_imi': 'Il Comune applica l’IMI, fuori copertura.',
   'regime_imis': 'Il Comune applica l’IMIS, fuori copertura.',
   'regime_ilia': 'Il Comune applica l’ILIA, fuori copertura.',
@@ -19,23 +21,44 @@ const diagnostics = {
   'unsupported_right':
       'Questo diritto richiede una verifica fiscale specifica.',
   'unknown_circumstances':
-      'Apri il periodo di possesso e verifica come è utilizzato l’immobile.',
+      'Conferma l’uso e le condizioni del periodo di possesso.',
   'missing_use': 'Indica l’uso dell’immobile.',
   'unsupported_case':
       'Categoria o uso fuori dalla copertura di questa versione.',
   'transfer_tie':
-      'Il possesso copre esattamente metà di un mese. Occorre verificare il trasferimento.',
-  'multiple_periods':
-      'Ci sono più periodi o stati catastali nello stesso anno. Il calcolo richiede una verifica.',
-  'missing_rate': 'Manca l’aliquota del Comune per l’anno scelto.',
+      'I giorni sono pari. Indica se il periodo inizia con un acquisto o termina con una cessione.',
+  'overlapping_periods': 'Più periodi si sovrappongono per lo stesso immobile.',
+  'intra_month_change':
+      'Nel mese cambiano quota, valore o condizioni. Serve una verifica della liquidazione del mese.',
+  'unknown_basis':
+      'Manca il dato catastale fiscalmente efficace per il periodo.',
+  'missing_local_case':
+      'Indica il riferimento alla specifica condizione comunale.',
+  'missing_basis': 'Inserisci il valore fiscale dell’immobile.',
+  'missing_rate': 'Manca un’aliquota per la fattispecie locale.',
   'missing_previous_rate':
-      'Serve l’aliquota del Comune dell’anno precedente per l’acconto.',
-  'rate_conflict': 'L’aliquota manuale contrasta con quella ufficiale.',
+      'Serve l’aliquota dell’anno precedente per verificare l’acconto.',
+  'rate_conflict': 'Le aliquote o le rispettive soglie non concordano.',
   'minimum_conflict':
       'Le soglie di versamento fornite per il Comune sono discordanti.',
+  'missing_home_link':
+      'Collega la pertinenza all’abitazione principale nello stesso periodo.',
+  'appurtenance_limit':
+      'Controlla il limite di una pertinenza per C/2, C/6 e C/7, comprese quelle già incluse.',
+  'missing_occupants':
+      'Indica quanti soggetti passivi usano la casa come abitazione principale.',
+  'benefit_conflict':
+      'La condizione o la combinazione di benefici richiede una verifica.',
+  'rural_confirmation': 'Conferma l’uso rurale strumentale del fabbricato.',
   'unsupported_year': 'Anno fuori copertura.',
   'invalid_input': 'I dati non rispettano i vincoli del motore.',
 };
+
+int defaultYear(DateTime now) => now.year >= 2026 ? 2026 : 2025;
+String defaultPhase(DateTime now) =>
+    now.year > 2026 || now.month > 6 || (now.month == 6 && now.day > 16)
+    ? 'saldo'
+    : 'acconto';
 
 class Calculate extends StatefulWidget {
   const Calculate(this.archive, {super.key});
@@ -45,13 +68,17 @@ class Calculate extends StatefulWidget {
 }
 
 class _CalculateState extends State<Calculate> {
-  int year = 2026;
-  String phase = 'annual';
+  late int year = defaultYear(DateTime.now());
+  late String phase = defaultPhase(DateTime.now());
   String? subject;
   bool complete = false;
+  bool paymentsConfirmed = false;
   bool busy = false;
   int step = 0;
   Json? diagnostic;
+  List<Json> outcomes = [];
+  late final Future<List<Json>> people = widget.archive.people();
+  static const all = '*';
 
   @override
   Widget build(BuildContext context) => PageBody(
@@ -59,13 +86,13 @@ class _CalculateState extends State<Calculate> {
         ? 'Per chi calcoli l’IMU?'
         : 'Hai inserito tutti gli immobili?',
     caption: step == 0
-        ? 'Scegli la persona, l’anno e il tipo di calcolo.'
-        : 'Il totale considera tutti i periodi presenti nell’archivio per questa persona.',
+        ? 'Scegli le persone, l’anno e la rata.'
+        : 'Verifica patrimonio e versamenti prima di calcolare.',
     child: Panel(
       children: [
         if (step == 0) ...[
           FutureBuilder(
-            future: widget.archive.people(),
+            future: people,
             builder: (context, snapshot) {
               if (snapshot.hasError)
                 return const Text('Impossibile leggere le persone.');
@@ -77,6 +104,11 @@ class _CalculateState extends State<Calculate> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Persona'),
                 items: [
+                  if (snapshot.data!.length > 1)
+                    const DropdownMenuItem(
+                      value: all,
+                      child: Text('Tutti i contribuenti'),
+                    ),
                   for (final person in snapshot.data!)
                     DropdownMenuItem(
                       value: person['id'] as String,
@@ -114,40 +146,74 @@ class _CalculateState extends State<Calculate> {
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: complete,
-            title: const Text(
-              'Confermo di aver incluso tutti gli immobili della persona.',
-            ),
-            subtitle: const Text(
-              'Per il saldo registra anche l’acconto già pagato. Puoi farlo da un calcolo precedente.',
+            title: Text(
+              subject == all
+                  ? 'Confermo di aver incluso tutti gli immobili delle persone selezionate.'
+                  : 'Confermo di aver incluso tutti gli immobili della persona.',
             ),
             onChanged: busy
                 ? null
                 : (v) => setState(() => complete = v == true),
           ),
-          if (diagnostic != null) ...[
-            const Divider(),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                diagnostics[diagnostic!['code']] ??
-                    'Calcolo non disponibile per i dati inseriti.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+          if (phase == 'saldo') ...[
+            FutureBuilder(
+              future: paymentList(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError)
+                  return const Text('Impossibile leggere i versamenti.');
+                if (!snapshot.hasData) return const LinearProgressIndicator();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final payment in snapshot.data!)
+                      ListTile(
+                        title: Text(
+                          '${payment['name']} · ${euro(payment['cents'] as int)}',
+                        ),
+                        subtitle: Text(
+                          '${payment['date']} · ${payment['comune']} / ${payment['tributo']} · ${phaseLabel(payment['phase'] as String)}',
+                        ),
+                      ),
+                    if (snapshot.data!.isEmpty)
+                      const Text('Nessun versamento registrato per l’anno.'),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: paymentsConfirmed,
+                      title: const Text(
+                        'Confermo che i versamenti elencati sono completi.',
+                      ),
+                      onChanged: busy
+                          ? null
+                          : (v) =>
+                                setState(() => paymentsConfirmed = v == true),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: busy ? null : addPayment,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Registra acconto già versato'),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
-            if (diagnostic!['label'] != null)
-              Text(diagnostic!['label'] as String),
-            if ([
-              'missing_rate',
-              'missing_previous_rate',
-              'rate_conflict',
-            ].contains(diagnostic!['code']))
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: manual,
-                  child: const Text('Inserisci aliquota documentata'),
-                ),
-              ),
+          ],
+          if (diagnostic != null) diagnosticTile(diagnostic!),
+          for (final outcome in outcomes) ...[
+            const Divider(),
+            if (outcome['saved'] != null)
+              ListTile(
+                title: Text(outcome['name'] as String),
+                subtitle: Text(euro(outcome['remaining'] as int)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showResult(outcome['saved'] as Json),
+              )
+            else ...[
+              Text(outcome['name'] as String),
+              diagnosticTile(outcome['diagnostic'] as Json),
+            ],
           ],
         ],
       ],
@@ -168,6 +234,8 @@ class _CalculateState extends State<Calculate> {
               ? () => setState(() {
                   step = 1;
                   diagnostic = null;
+                  outcomes = [];
+                  paymentsConfirmed = false;
                 })
               : calculate,
           child: Text(
@@ -182,84 +250,228 @@ class _CalculateState extends State<Calculate> {
     ),
   );
 
+  Future<List<Json>> selectedPeople() async => (await people)
+      .where((p) => subject == all || p['id'] == subject)
+      .toList();
+
+  Future<List<Json>> paymentList() async => [
+    for (final p in await selectedPeople())
+      for (final r in await widget.archive.paymentsFor(p['id'] as String, year))
+        {...r, 'name': '${p['first']} ${p['last']}'},
+  ];
+
+  Widget diagnosticTile(Json d) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(
+      diagnostics[d['code']] ?? 'Calcolo non disponibile per i dati inseriti.',
+    ),
+    subtitle: d['label'] == null ? null : Text(d['label'] as String),
+    trailing: d['rate'] != null || d['asset'] != null
+        ? const Icon(Icons.chevron_right)
+        : null,
+    onTap: d['rate'] != null || d['asset'] != null ? () => fix(d) : null,
+  );
+
+  Future<void> fix(Json d) async {
+    if (d['rate'] case final Json rate) {
+      final result = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              ManualRate(widget.archive, rate['year'] as int, proposal: rate),
+        ),
+      );
+      if (result == true && mounted) await calculate();
+      return;
+    }
+    final properties = await widget.archive.properties();
+    final selected = properties.where((p) => p['id'] == d['asset']).firstOrNull;
+    if (selected == null || !mounted) return;
+    final code = d['code'];
+    final valuation = [
+      'unknown_basis',
+      'missing_basis',
+      'unsupported_case',
+    ].contains(code);
+    final titles = valuation
+        ? <Json>[]
+        : (await widget.archive.titles(
+            selected['id'] as String,
+          )).where((t) => t['persona'] == (d['subject'] ?? subject)).toList();
+    if (!mounted) return;
+    final period =
+        titles.where((t) => t['id'] == d['period_id']).firstOrNull ??
+        (titles.length == 1 ? titles.single : null);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => period == null
+            ? HoldingDetail(widget.archive, selected, showValuation: valuation)
+            : HoldingWizard(
+                widget.archive,
+                asset: selected,
+                previous: period,
+                entryStep: switch (code) {
+                  'unsupported_right' => 2,
+                  'intra_month_change' ||
+                  'transfer_tie' ||
+                  'overlapping_periods' => 3,
+                  _ => 4,
+                },
+              ),
+      ),
+    );
+  }
+
+  Future<void> addPayment() async {
+    final options = await selectedPeople();
+    if (!mounted) return;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ActualPayment(widget.archive, year, people: options),
+      ),
+    );
+    if (saved == true && mounted)
+      setState(() {
+        paymentsConfirmed = false;
+        outcomes = [];
+      });
+  }
+
+  Future<void> showResult(Json saved) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(builder: (_) => CalculationDetail(widget.archive, saved)),
+  );
+
   Future<void> calculate() async {
     setState(() {
       busy = true;
       diagnostic = null;
+      outcomes = [];
     });
     try {
-      final request = await widget.archive.assemble(
-        subject!,
-        year,
-        phase,
-        complete,
-        DateTime.now(),
-      );
-      final result = await engine('calculate', request);
-      if (!mounted) return;
-      if (result['status'] != 'ok') {
-        final diag = result['diagnostic'] as Json;
-        final id = diag['asset'];
-        final properties = await widget.archive.properties();
-        for (final a in properties) {
-          if (a['id'] == id) diag['label'] = a['label'];
-        }
-        if (mounted) setState(() => diagnostic = diag);
-        return;
-      }
-      final saved = await widget.archive.saveCalculation(request, result);
-      if (mounted)
-        await Navigator.push<void>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => CalculationDetail(widget.archive, saved),
-          ),
+      final selected = await selectedPeople();
+      final date = DateTime.now();
+      final properties = await widget.archive.properties();
+      final labels = {for (final p in properties) p['id']: p['label']};
+      final batch = <Json>[];
+      for (final p in selected) {
+        final id = p['id'] as String;
+        final name = '${p['first']} ${p['last']}';
+        final request = await widget.archive.assemble(
+          id,
+          year,
+          phase,
+          complete,
+          date,
+          paymentsConfirmed: paymentsConfirmed,
         );
+        final result = await engine('calculate', request);
+        if (result['status'] != 'ok') {
+          final diag = result['diagnostic'] as Json;
+          diag['label'] = labels[diag['asset']];
+          diag['subject'] = id;
+          final matching = (request['assets'] as List)
+              .cast<Json>()
+              .where((a) => a['id'] == diag['asset'])
+              .map((a) => a['period_id'])
+              .toSet();
+          if (matching.length == 1) diag['period_id'] = matching.single;
+          batch.add({'name': name, 'diagnostic': diag});
+        } else {
+          final saved = await widget.archive.saveCalculation(request, result);
+          batch.add({
+            'name': name,
+            'saved': saved,
+            'remaining': result['remaining_cents'],
+          });
+        }
+      }
+      if (!mounted) return;
+      if (subject != all && batch.length == 1) {
+        if (batch.single['saved'] case final Json saved) {
+          await showResult(saved);
+        } else {
+          setState(() => diagnostic = batch.single['diagnostic'] as Json);
+        }
+      } else {
+        setState(() => outcomes = batch);
+      }
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
-
-  Future<void> manual() async {
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ManualRate(
-          widget.archive,
-          diagnostic?['code'] == 'missing_previous_rate' ? year - 1 : year,
-        ),
-      ),
-    );
-  }
 }
 
 class ManualRate extends StatefulWidget {
-  const ManualRate(this.archive, this.year, {super.key});
+  const ManualRate(this.archive, this.year, {super.key, this.proposal});
   final Archive archive;
   final int year;
+  final Json? proposal;
   @override
   State<ManualRate> createState() => _ManualRateState();
 }
 
 class _ManualRateState extends State<ManualRate> {
-  Json? comune;
+  late Json? comune = widget.proposal == null
+      ? null
+      : {
+          'code': widget.proposal!['comune'],
+          'name': widget.proposal!['comune'],
+        };
   late int year = widget.year;
-  String usage = 'available', rate = '', minimum = '', source = '';
-  bool busy = false;
+  late String scenario = widget.proposal?['scenario'] as String? ?? 'ordinary';
+  late String category = widget.proposal?['category'] as String? ?? '';
+  late final List<String> conditions =
+      (widget.proposal?['requires'] as List? ?? []).cast<String>();
+  late String localCase = widget.proposal?['local_case'] as String? ?? '';
+  String rate = '', minimum = '', source = '';
+  bool inclusive = true, checked = false, busy = false;
+  int key = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    loadMinimum();
+  }
+
+  Future<void> loadMinimum() async {
+    final code = comune?['code'] as String?;
+    final requestedYear = year;
+    if (code == null) return;
+    final recovered = await widget.archive.municipalityMinimum(
+      requestedYear,
+      code,
+    );
+    if (recovered != null &&
+        mounted &&
+        comune?['code'] == code &&
+        year == requestedYear &&
+        minimum.isEmpty) {
+      setState(() {
+        minimum = ((recovered['minimum_cents'] as int) / 100).toStringAsFixed(
+          2,
+        );
+        inclusive = recovered['inclusive'] == 1;
+        key++;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Aliquota manuale')),
     body: PageBody(
-      title: 'Cosa indica il Comune?',
+      title: 'Cosa indica il prospetto?',
       caption:
-          'Usa il prospetto ufficiale e il regolamento dell’anno indicato.',
+          'Indica l’aliquota deliberata per questa fattispecie e la soglia annuale del regolamento.',
       child: Panel(
         children: [
           OutlinedButton(
-            onPressed: choose,
+            onPressed: widget.proposal == null ? choose : null,
             child: Text(comune?['name'] as String? ?? 'Scegli il Comune'),
           ),
           const SizedBox(height: 12),
@@ -270,40 +482,99 @@ class _ManualRateState extends State<ManualRate> {
               for (final y in [2026, 2025, 2024])
                 DropdownMenuItem(value: y, child: Text('$y')),
             ],
-            onChanged: (v) => setState(() => year = v!),
+            onChanged: widget.proposal == null
+                ? (v) {
+                    setState(() {
+                      year = v!;
+                      minimum = '';
+                      key++;
+                      checked = false;
+                    });
+                    loadMinimum();
+                  }
+                : null,
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-            initialValue: usage,
-            decoration: const InputDecoration(labelText: 'Uso'),
+            initialValue: scenario,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Fattispecie'),
             items: [
-              for (final u in ['available', 'agreed_rent', 'free_rent'])
-                DropdownMenuItem(value: u, child: Text(usages[u]!)),
+              for (final e in taxScenarios.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
             ],
-            onChanged: (v) => setState(() => usage = v!),
+            onChanged: widget.proposal == null
+                ? (v) => setState(() => scenario = v!)
+                : null,
           ),
           const SizedBox(height: 12),
+          if (widget.proposal != null && category.isNotEmpty)
+            Text('Categoria $category')
+          else if (widget.proposal == null)
+            input(
+              'Categoria, se richiesta dal prospetto',
+              set: (v) => category = v.trim().toUpperCase(),
+              help:
+                  'Lascia vuoto solo se l’aliquota vale per tutte le categorie della fattispecie.',
+            ),
+          if (widget.proposal == null)
+            input(
+              'Riferimento alla condizione comunale (facoltativo)',
+              set: (v) => localCase = v.trim().toLowerCase(),
+            ),
+          if (widget.proposal != null && localCase.isNotEmpty)
+            Text('Condizione locale: $localCase'),
+          if (conditions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(conditions.map((k) => fiscalFacts[k] ?? k).join(' · ')),
+          ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: comune == null ? null : openMef,
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Apri prospetto e regolamento sul MEF'),
+            ),
+          ),
           input(
             'Aliquota in percentuale',
             number: true,
             set: (v) => rate = v,
-            help: 'Per 1,14% scrivi 1,14.',
+            help:
+                'Per un’aliquota dell’1,14%, scrivi 1,14. Se il prospetto usa 11,4 per mille, scrivi 1,14.',
           ),
           const SizedBox(height: 12),
           input(
-            'Fino a quanti euro non si versa?',
+            'Soglia annua in euro',
+            key: ValueKey(key),
+            value: minimum,
             number: true,
             set: (v) => minimum = v,
+            help:
+                'Verifica il regolamento. La soglia si applica al totale annuo, prima degli arrotondamenti.',
           ),
-          const SizedBox(height: 12),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: inclusive,
+            title: const Text('Anche un importo pari alla soglia è escluso'),
+            onChanged: (v) => setState(() => inclusive = v == true),
+          ),
           input(
-            'Delibera, pagina e riferimento ufficiale',
+            'Delibera o prospetto, pagina e riferimento',
             set: (v) => source = v.trim(),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: checked,
+            title: const Text(
+              'Ho verificato aliquota, soglia e condizioni nello stesso anno.',
+            ),
+            onChanged: (v) => setState(() => checked = v == true),
           ),
         ],
       ),
       action: FilledButton(
-        onPressed: busy ? null : save,
+        onPressed: busy || !checked ? null : save,
         child: const Text('Salva aliquota'),
       ),
     ),
@@ -311,23 +582,69 @@ class _ManualRateState extends State<ManualRate> {
 
   Future<void> choose() async {
     final selected = await chooseComune(context, widget.archive);
-    if (selected != null && mounted) setState(() => comune = selected);
+    if (selected != null && mounted) {
+      setState(() {
+        comune = selected;
+        minimum = '';
+        key++;
+        checked = false;
+      });
+      await loadMinimum();
+    }
+  }
+
+  Future<void> openMef() async {
+    final uri = Uri.https(
+      'www1.finanze.gov.it',
+      '/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm',
+      {'anno': '$year', 'cc': comune!['code'] as String},
+    );
+    try {
+      await Process.start('xdg-open', [
+        uri.toString(),
+      ], mode: ProcessStartMode.detached);
+    } catch (e) {
+      if (mounted)
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Prospetto ufficiale MEF'),
+            content: SelectableText(uri.toString()),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Chiudi'),
+              ),
+            ],
+          ),
+        );
+    }
   }
 
   Future<void> save() async {
     final r = decimal(rate, precision: 3);
-    final m = int.tryParse(minimum);
+    final m = decimal(minimum);
+    final (min, max) = switch (scenario) {
+      'productive_d' => (760, 1140),
+      'main_home' => (0, 680),
+      'rural' => (0, 100),
+      'farmland' => (0, 1060),
+      _ => (0, 1140),
+    };
     if (comune == null ||
         r == null ||
-        r > 1140 ||
+        r < min ||
+        r > max ||
         m == null ||
-        m < 0 ||
-        m > 1000 ||
-        source.isEmpty) {
+        m > 4294967295 ||
+        source.length < 8 ||
+        localCase.length > 120 ||
+        (category.isNotEmpty &&
+            !RegExp(r'^[A-E]/\d{1,2}$').hasMatch(category))) {
       await showProblem(
         context,
         StateError(
-          'Completa Comune, aliquota, soglia e riferimento alla fonte.',
+          'Controlla Comune, categoria, aliquota, soglia e riferimento.',
         ),
       );
       return;
@@ -335,14 +652,200 @@ class _ManualRateState extends State<ManualRate> {
     setState(() => busy = true);
     try {
       await widget.archive.saveManual(
-        year,
-        comune!['code'] as String,
-        usage,
-        r,
-        m,
-        source,
+        year: year,
+        comune: comune!['code'] as String,
+        scenario: scenario,
+        category: category,
+        conditions: {
+          ...conditions,
+          if (localCase.isNotEmpty) 'local_special',
+        }.toList(),
+        localCase: localCase,
+        rate: r,
+        minimum: m,
+        inclusive: inclusive,
+        source: source,
       );
-      if (mounted) Navigator.pop(context);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+}
+
+class ActualPayment extends StatefulWidget {
+  const ActualPayment(this.archive, this.year, {super.key, this.people});
+  final Archive archive;
+  final int year;
+  final List<Json>? people;
+  @override
+  State<ActualPayment> createState() => _ActualPaymentState();
+}
+
+class _ActualPaymentState extends State<ActualPayment> {
+  late final Future<List<Json>> people = widget.people == null
+      ? widget.archive.people()
+      : Future.value(widget.people);
+  late int year = widget.year;
+  late String? person = widget.people?.length == 1
+      ? widget.people!.single['id'] as String
+      : null;
+  Json? comune;
+  String? tributo;
+  String phase = 'acconto', amount = '', receipt = '';
+  DateTime? date;
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Versamento già effettuato')),
+    body: PageBody(
+      title: 'Cosa riporta la quietanza?',
+      caption: 'Inserisci una riga F24 alla volta.',
+      child: Panel(
+        children: [
+          FutureBuilder(
+            future: people,
+            builder: (context, snap) {
+              if (snap.hasError)
+                return const Text('Impossibile leggere le persone.');
+              if (!snap.hasData) return const LinearProgressIndicator();
+              if (snap.data!.isEmpty)
+                return const Text('Aggiungi prima una persona nell’archivio.');
+              return DropdownButtonFormField<String>(
+                initialValue: person,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Persona'),
+                items: [
+                  for (final p in snap.data!)
+                    DropdownMenuItem(
+                      value: p['id'] as String,
+                      child: Text('${p['first']} ${p['last']}'),
+                    ),
+                ],
+                onChanged: (v) => setState(() => person = v),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: choose,
+            child: Text(comune?['name'] as String? ?? 'Scegli il Comune'),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: tributo,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Codice tributo'),
+            items: [
+              for (final e in imuTributes.entries)
+                DropdownMenuItem(
+                  value: e.key,
+                  child: Text('${e.key} · ${e.value}'),
+                ),
+            ],
+            onChanged: (v) => setState(() => tributo = v),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  initialValue: year,
+                  decoration: const InputDecoration(labelText: 'Anno'),
+                  items: [
+                    for (final y in [2026, 2025])
+                      DropdownMenuItem(value: y, child: Text('$y')),
+                  ],
+                  onChanged: (v) => setState(() => year = v!),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: phase,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Rata'),
+                  items: [
+                    for (final n in ['acconto', 'saldo', 'annual'])
+                      DropdownMenuItem(value: n, child: Text(phaseLabel(n))),
+                  ],
+                  onChanged: (v) => setState(() => phase = v!),
+                ),
+              ),
+            ],
+          ),
+          ListTile(
+            leading: const Icon(Icons.event_outlined),
+            title: const Text('Data effettiva'),
+            subtitle: Text(date == null ? 'Scegli la data' : civil(date!)),
+            onTap: chooseDate,
+          ),
+          input(
+            'Importo effettivo in euro',
+            number: true,
+            set: (v) => amount = v,
+          ),
+          const SizedBox(height: 12),
+          input(
+            'Riferimento quietanza (facoltativo)',
+            set: (v) => receipt = v.trim(),
+          ),
+        ],
+      ),
+      action: FilledButton(
+        onPressed: busy ? null : save,
+        child: const Text('Registra'),
+      ),
+    ),
+  );
+
+  Future<void> choose() async {
+    final item = await chooseComune(context, widget.archive);
+    if (item != null && mounted) setState(() => comune = item);
+  }
+
+  Future<void> chooseDate() async {
+    final now = DateTime.now();
+    final value = await showDatePicker(
+      context: context,
+      initialDate: date ?? now,
+      firstDate: DateTime(2020),
+      lastDate: now,
+    );
+    if (value != null && mounted) setState(() => date = value);
+  }
+
+  Future<void> save() async {
+    final cents = decimal(amount);
+    if (person == null ||
+        comune == null ||
+        tributo == null ||
+        date == null ||
+        cents == null ||
+        cents <= 0) {
+      await showProblem(
+        context,
+        StateError(
+          'Completa persona, Comune, tributo, data e importo effettivo.',
+        ),
+      );
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await widget.archive.saveActualPayment(
+        persona: person!,
+        year: year,
+        comune: comune!['code'] as String,
+        tributo: tributo!,
+        cents: cents,
+        date: date!,
+        phase: phase,
+        receipt: receipt,
+      );
+      if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {
@@ -409,8 +912,30 @@ class CalculationDetail extends StatefulWidget {
 class _CalculationDetailState extends State<CalculationDetail> {
   late final result = jsonDecode(widget.calc['result'] as String) as Json;
   late final rows = (result['rows'] as List).cast<Json>();
+  late final f24Rows = rows.where((r) => r['payment_line'] == true).toList();
+  bool get fiscalReady => verified && !registered;
   bool busy = false;
   bool registered = false;
+  bool verified = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (result['payment_candidate'] == true &&
+        f24Rows.isNotEmpty &&
+        result['as_of'] == civil(DateTime.now()))
+      verifyF24();
+  }
+
+  Future<void> verifyF24() async {
+    try {
+      final current = await f24IsCurrent();
+      if (mounted) setState(() => verified = current);
+    } catch (_) {
+      if (mounted) setState(() => verified = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Calcolo salvato')),
@@ -432,14 +957,73 @@ class _CalculationDetailState extends State<CalculationDetail> {
                   contentPadding: EdgeInsets.zero,
                   title: Text('${row['comune']} · tributo ${row['tributo']}'),
                   subtitle: Text(
-                    'Annuo ${euro(row['annual_cents'] as int)} · Versato ${euro(row['paid_cents'] as int)}'
-                    '${row['manual'] == true ? ' · Aliquota manuale' : ''}'
-                    '${(row['excess_cents'] as int) > 0 ? ' · Eccedenza ${euro(row['excess_cents'] as int)}' : ''}',
+                    [
+                      if (row['annual_cents'] is int)
+                        'Annuo ${euro(row['annual_cents'] as int)}',
+                      if (row['advance_cents'] is int)
+                        'Acconto calcolato ${euro(row['advance_cents'] as int)}',
+                      'Versato ${euro(row['paid_cents'] as int)}',
+                      if ((row['ordinary_balance_cents'] as int? ?? 0) > 0)
+                        'Saldo ordinario ${euro(row['ordinary_balance_cents'] as int)}',
+                      if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
+                        'Acconto carente alla scadenza ${euro(row['advance_shortage_cents'] as int)}',
+                      if ((row['advance_late_cents'] as int? ?? 0) > 0)
+                        'Acconto registrato dopo la scadenza ${euro(row['advance_late_cents'] as int)}',
+                      if ((row['excess_cents'] as int? ?? 0) > 0)
+                        'Eccedenza ${euro(row['excess_cents'] as int)}',
+                      if (row['manual'] == true) 'Aliquota manuale documentata',
+                    ].join(' · '),
                   ),
                   trailing: Text(euro(row['remaining_cents'] as int)),
                 ),
             ],
           ),
+          if (result['prior_rate_diagnostic'] case final Json issue)
+            ListTile(
+              title: const Text('Completa le aliquote dell’acconto'),
+              subtitle: const Text(
+                'Il residuo annuo è disponibile. I righi F24 richiedono la verifica dell’acconto.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => priorRate(issue),
+            ),
+          if (fiscalReady) ...[
+            const SizedBox(height: 12),
+            Panel(
+              children: [
+                Text(
+                  'Righi F24 da riportare',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const Text(
+                  'Dati da riportare nella sezione IMU del tuo F24. Il PDF resta un’anteprima.',
+                ),
+                for (final row in f24Rows)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: SelectableText(f24Text(row)),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  'Totale a debito ${euro(result['remaining_cents'] as int)}',
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : copyF24,
+                    icon: const Icon(Icons.copy),
+                    label: const Text('Copia righi F24'),
+                  ),
+                ),
+              ],
+            ),
+          ] else if ((result['remaining_cents'] as int) > 0)
+            const ListTile(
+              title: Text('Righi F24 non abilitati'),
+              subtitle: Text(
+                'Completa la verifica di aliquote, versamenti e scadenza. Un acconto tardivo o insufficiente può richiedere il ravvedimento.',
+              ),
+            ),
           if (registered)
             const Padding(
               padding: EdgeInsets.only(top: 12),
@@ -508,6 +1092,106 @@ class _CalculationDetailState extends State<CalculationDetail> {
       ),
     ),
   );
+
+  Future<void> priorRate(Json issue) async {
+    final rate = issue['rate'] as Json;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            ManualRate(widget.archive, rate['year'] as int, proposal: rate),
+      ),
+    );
+    if (saved == true && mounted) {
+      final current = await recalculate();
+      if (current != null && mounted)
+        await Navigator.pushReplacement<void, void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CalculationDetail(widget.archive, current),
+          ),
+        );
+    }
+  }
+
+  Future<Json?> recalculate() async {
+    final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
+    final previous = snapshot['input'] as Json;
+    final request = await widget.archive.assemble(
+      widget.calc['persona'] as String,
+      widget.calc['year'] as int,
+      widget.calc['phase'] as String,
+      true,
+      DateTime.now(),
+      paymentsConfirmed: previous['payments_confirmed'] == true,
+    );
+    final fresh = await engine('calculate', request);
+    if (fresh['status'] != 'ok') {
+      if (mounted)
+        await showProblem(
+          context,
+          StateError('Ricalcola dopo aver verificato i dati mancanti.'),
+        );
+      return null;
+    }
+    return widget.archive.saveCalculation(request, fresh);
+  }
+
+  String f24Text(Json row) {
+    final flag = (String key) => row[key] == true ? 'Sì' : 'No';
+    final deduction = row['deduction_cents'] as int? ?? 0;
+    return [
+      'Sezione ${row['section']} · Comune ${row['comune']} · Tributo ${row['tributo']} · Anno ${row['year']}',
+      'Beneficiario ${row['beneficiary'] == 'stato' ? 'Stato' : 'Comune'} · Immobili ${row['count']}',
+      'Acconto ${flag('acconto')} · Saldo ${flag('saldo')} · Variati ${flag('changed')} · Ravvedimento No',
+      if (deduction > 0) 'Detrazione della rata ${euro(deduction)}',
+      'Importo a debito ${euro(row['remaining_cents'] as int)}',
+    ].join('\n');
+  }
+
+  Future<bool> f24IsCurrent() async {
+    final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
+    final previous = snapshot['input'] as Json;
+    final request = await widget.archive.assemble(
+      widget.calc['persona'] as String,
+      widget.calc['year'] as int,
+      widget.calc['phase'] as String,
+      true,
+      DateTime.now(),
+      paymentsConfirmed: previous['payments_confirmed'] == true,
+    );
+    final fresh = await engine('calculate', request);
+    return fresh['status'] == 'ok' &&
+        fresh['input_digest'] == result['input_digest'] &&
+        fresh['payment_candidate'] == true;
+  }
+
+  Future<void> copyF24() async {
+    setState(() => busy = true);
+    try {
+      if (!await f24IsCurrent()) {
+        if (mounted) setState(() => verified = false);
+        throw StateError(
+          'Il prospetto non è più attuale. Apri Calcolo e conferma di nuovo dati e versamenti.',
+        );
+      }
+      final content = f24Rows.map(f24Text).join('\n\n');
+      await Clipboard.setData(
+        ClipboardData(
+          text:
+              '$content\n\nTotale a debito ${euro(result['remaining_cents'] as int)}',
+        ),
+      );
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Righi F24 copiati.')));
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   Future<void> document(bool preview) async {
     setState(() => busy = true);

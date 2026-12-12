@@ -144,21 +144,27 @@ class _HoldingsState extends State<Holdings> {
   Future<void> open(Json asset) async {
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(builder: (_) => _HoldingDetail(widget.archive, asset)),
+      MaterialPageRoute(builder: (_) => HoldingDetail(widget.archive, asset)),
     );
     if (mounted) setState(() {});
   }
 }
 
-class _HoldingDetail extends StatefulWidget {
-  const _HoldingDetail(this.archive, this.asset);
+class HoldingDetail extends StatefulWidget {
+  const HoldingDetail(
+    this.archive,
+    this.asset, {
+    super.key,
+    this.showValuation = false,
+  });
+  final bool showValuation;
   final Archive archive;
   final Json asset;
   @override
-  State<_HoldingDetail> createState() => _HoldingDetailState();
+  State<HoldingDetail> createState() => HoldingDetailState();
 }
 
-class _HoldingDetailState extends State<_HoldingDetail> {
+class HoldingDetailState extends State<HoldingDetail> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Immobile')),
@@ -202,6 +208,7 @@ class _HoldingDetailState extends State<_HoldingDetail> {
             ),
             builder: (context, snapshot) => ExpansionTile(
               title: const Text('Visure e variazioni'),
+              initiallyExpanded: widget.showValuation,
               children: [
                 if (snapshot.hasError)
                   const Text('Impossibile leggere le visure.'),
@@ -226,6 +233,7 @@ class _HoldingDetailState extends State<_HoldingDetail> {
     var category = prior['category'] as String;
     var raw = ((prior['income_cents'] as int) / 100).toString();
     var date = prior['valid_from'] as String;
+    var event = 'unknown';
     var busy = false;
     await showDialog<void>(
       context: context,
@@ -249,6 +257,33 @@ class _HoldingDetailState extends State<_HoldingDetail> {
                     value: raw,
                     number: true,
                     set: (v) => raw = v,
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: event,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Motivo della variazione',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'unknown',
+                        child: Text('Da verificare'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'annual',
+                        child: Text('Revisione ordinaria della rendita'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'works',
+                        child: Text('Ultimazione o primo utilizzo dopo lavori'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'correction',
+                        child: Text('Rettifica con decorrenza documentata'),
+                      ),
+                    ],
+                    onChanged: (v) => setDialog(() => event = v!),
                   ),
                   ListTile(
                     title: const Text('Valida da'),
@@ -302,6 +337,7 @@ class _HoldingDetailState extends State<_HoldingDetail> {
                           category,
                           cents,
                           date,
+                          event: event,
                         );
                         if (context.mounted) Navigator.pop(context);
                       } catch (e) {
@@ -342,11 +378,13 @@ class HoldingWizard extends StatefulWidget {
     this.asset,
     this.previous,
     this.draft,
+    this.entryStep,
   });
   final Archive archive;
   final Json? asset;
   final Json? previous;
   final Json? draft;
+  final int? entryStep;
   @override
   State<HoldingWizard> createState() => _HoldingWizardState();
 }
@@ -362,13 +400,12 @@ class _HoldingWizardState extends State<HoldingWizard> {
     'denominator': 1,
     'confirmed': 0,
     'changed': 0,
-    'valid_from': '2025-01-01',
     ...?widget.previous,
     ...?widget.draft?['title'] as Json?,
   };
-  late int step = widget.asset == null
-      ? ((widget.draft?['step'] as int?) ?? 0)
-      : 2;
+  late int step =
+      widget.entryStep ??
+      (widget.asset == null ? ((widget.draft?['step'] as int?) ?? 0) : 2);
   final form = GlobalKey<FormState>();
   late Future<List<Json>> people = widget.archive.people();
   bool busy = false;
@@ -376,6 +413,14 @@ class _HoldingWizardState extends State<HoldingWizard> {
   String? amount;
   String? numerator;
   String? denominator;
+  bool percentage = false;
+  String? sharePercent;
+  late final Future<List<Json>> homes = widget.archive.properties();
+  String get kind => asset['kind'] as String? ?? 'fabbricato';
+  List<String> get facts => (title['facts'] as List? ?? []).cast<String>();
+  bool get mainLuxury =>
+      title['usage'] == 'main_home' &&
+      ['A/1', 'A/8', 'A/9'].contains(asset['category']);
 
   static const labels = [
     'In quale Comune si trova?',
@@ -443,26 +488,52 @@ class _HoldingWizardState extends State<HoldingWizard> {
             'Per esempio “Casa al mare”. Il nome resta su questo dispositivo.',
       ),
       const SizedBox(height: 12),
-      input(
-        'Categoria catastale',
-        value: asset['category'] as String?,
-        required: true,
-        set: (v) => asset['category'] = v.trim().toUpperCase(),
-        help: 'È indicata sulla visura, per esempio A/2.',
+      DropdownButtonFormField<String>(
+        initialValue: kind,
+        decoration: const InputDecoration(labelText: 'Tipo di immobile'),
+        items: const [
+          DropdownMenuItem(value: 'fabbricato', child: Text('Fabbricato')),
+          DropdownMenuItem(value: 'terreno', child: Text('Terreno agricolo')),
+          DropdownMenuItem(value: 'area', child: Text('Area edificabile')),
+        ],
+        onChanged: (v) => setState(() {
+          asset['kind'] = v;
+          asset.remove('category');
+          asset.remove('income_cents');
+          amount = null;
+          title.remove('usage');
+          title['confirmed'] = 0;
+        }),
       ),
+      if (kind == 'fabbricato') ...[
+        const SizedBox(height: 12),
+        input(
+          'Categoria catastale',
+          value: asset['category'] as String?,
+          required: true,
+          set: (v) => asset['category'] = v.trim().toUpperCase(),
+          help: 'Copia la categoria indicata sulla visura, per esempio A/2.',
+        ),
+      ],
       const SizedBox(height: 12),
       input(
-        'Rendita catastale in euro',
+        switch (kind) {
+          'terreno' => 'Reddito dominicale in euro',
+          'area' => 'Valore venale in euro',
+          _ => 'Rendita catastale in euro',
+        },
+        key: ValueKey(kind),
         value:
             amount ??
             (asset['income_cents'] == null
-                    ? null
-                    : (asset['income_cents'] as int) / 100)
-                .toStringOrNull(),
+                ? null
+                : ((asset['income_cents'] as int) / 100).toString()),
         number: true,
         required: true,
         set: (v) => amount = v,
-        help: 'Copia la rendita dalla visura, senza rivalutarla.',
+        help: kind == 'area'
+            ? 'Valore complessivo di mercato alla data fiscalmente rilevante.'
+            : 'Copia l’importo dalla visura, senza rivalutarlo.',
       ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -484,7 +555,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
         const SizedBox(height: 8),
         dateTile(
           'Visura valida da',
-          asset['valid_from'] as String? ?? '2025-01-01',
+          asset['valid_from'] as String?,
           (v) => asset['valid_from'] = v,
         ),
       ],
@@ -535,28 +606,51 @@ class _HoldingWizardState extends State<HoldingWizard> {
       ),
     ],
     3 => [
-      input(
-        'Quota posseduta',
-        number: true,
-        required: true,
-        value: numerator ?? title['numerator'].toString(),
-        set: (v) => numerator = v,
-        help: 'Per metà scrivi 1 qui e 2 sotto. Per l’intero lascia 1 e 1.',
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: percentage,
+        title: const Text('Inserisci la quota in percentuale'),
+        onChanged: (v) => setState(() => percentage = v),
       ),
-      const SizedBox(height: 12),
-      input(
-        'Su quante parti?',
-        number: true,
-        required: true,
-        value: denominator ?? title['denominator'].toString(),
-        set: (v) => denominator = v,
-      ),
-      const SizedBox(height: 8),
+      if (percentage)
+        input(
+          'Quota in percentuale',
+          number: true,
+          required: true,
+          value: sharePercent,
+          set: (v) => sharePercent = v,
+          help: 'Per metà scrivi 50. Per un terzo usa la frazione 1/3.',
+        )
+      else ...[
+        input(
+          'Quota posseduta',
+          number: true,
+          required: true,
+          value: numerator ?? title['numerator'].toString(),
+          set: (v) => numerator = v,
+          help: 'Per metà scrivi 1 qui e 2 sotto. Per l’intero lascia 1 e 1.',
+        ),
+        const SizedBox(height: 12),
+        input(
+          'Su quante parti?',
+          number: true,
+          required: true,
+          value: denominator ?? title['denominator'].toString(),
+          set: (v) => denominator = v,
+        ),
+      ],
       dateTile(
         'Primo giorno di possesso',
-        title['valid_from'] as String,
+        title['valid_from'] as String?,
         (v) => title['valid_from'] = v,
       ),
+      if (title['valid_from'] != null)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Acquisito con un trasferimento'),
+          value: title['transfer_in'] == true,
+          onChanged: (v) => setState(() => title['transfer_in'] = v == true),
+        ),
       dateTile(
         'Ultimo giorno incluso',
         title['valid_to'] == null
@@ -564,54 +658,214 @@ class _HoldingWizardState extends State<HoldingWizard> {
             : offsetCivil(title['valid_to'] as String, -1),
         (v) => title['valid_to'] = offsetCivil(v, 1),
       ),
-      if (title['valid_to'] != null)
+      if (title['valid_to'] != null) ...[
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Ceduto con un trasferimento'),
+          value: title['transfer_out'] == true,
+          onChanged: (v) => setState(() => title['transfer_out'] = v == true),
+        ),
         TextButton(
-          onPressed: () => setState(() => title['valid_to'] = null),
+          onPressed: () => setState(() {
+            title['valid_to'] = null;
+            title['transfer_out'] = false;
+          }),
           child: const Text('Il possesso è in corso'),
         ),
+      ],
     ],
     4 => [
-      DropdownButtonFormField<String>(
-        initialValue: title['usage'] as String?,
-        decoration: const InputDecoration(labelText: 'Uso per questo periodo'),
-        isExpanded: true,
-        items: [
-          for (final e in usages.entries)
-            DropdownMenuItem(value: e.key, child: Text(e.value)),
+      if (title['right_type'] == 'bare')
+        const Text('La nuda proprietà da sola non è soggetta a IMU.')
+      else ...[
+        if (kind == 'fabbricato')
+          DropdownButtonFormField<String>(
+            initialValue: title['usage'] as String?,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Uso per questo periodo',
+            ),
+            items: [
+              for (final e in usages.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() {
+              title['usage'] = v;
+              title['confirmed'] = 0;
+              title['facts'] = <String>[];
+              title.remove('main_home');
+              title.remove('included_appurtenances');
+            }),
+          ),
+        if (kind != 'fabbricato' ||
+            (title['usage'] != null && title['usage'] != 'other')) ...[
+          if (title['usage'] == 'appurtenance')
+            FutureBuilder(
+              future: homes,
+              builder: (context, snapshot) {
+                final eligible = (snapshot.data ?? <Json>[])
+                    .where(
+                      (p) =>
+                          p['id'] != asset['id'] &&
+                          p['kind'] == 'fabbricato' &&
+                          p['comune'] == asset['comune'] &&
+                          RegExp(
+                            r'^A/(?:[1-9]|11)$',
+                          ).hasMatch(p['category'] as String),
+                    )
+                    .toList();
+                return DropdownButtonFormField<String>(
+                  initialValue:
+                      eligible.any((p) => p['id'] == title['main_home'])
+                      ? title['main_home'] as String?
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Abitazione collegata',
+                  ),
+                  isExpanded: true,
+                  items: [
+                    for (final p in eligible)
+                      DropdownMenuItem(
+                        value: p['id'] as String,
+                        child: Text(p['label'] as String),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => title['main_home'] = v),
+                );
+              },
+            ),
+          if (mainLuxury)
+            input(
+              'Quanti titolari ci vivono e vi risiedono?',
+              number: true,
+              required: true,
+              value: title['occupants']?.toString(),
+              set: (v) => title['occupants'] = int.tryParse(v),
+              help:
+                  'Conta solo i soggetti passivi che la usano come abitazione principale.',
+            ),
+          if (title['usage'] == 'main_home')
+            ExpansionTile(
+              title: const Text(
+                'Pertinenze già incluse nella visura della casa',
+              ),
+              children: [
+                for (final c in ['C/2', 'C/6', 'C/7'])
+                  CheckboxListTile(
+                    title: Text(c),
+                    value: (title['included_appurtenances'] as List? ?? [])
+                        .contains(c),
+                    onChanged: (v) => setState(() {
+                      final list =
+                          (title['included_appurtenances'] as List? ?? [])
+                              .cast<String>()
+                              .toSet();
+                      if (v == true) {
+                        list.add(c);
+                      } else {
+                        list.remove(c);
+                      }
+                      title['included_appurtenances'] = list.toList()..sort();
+                    }),
+                  ),
+              ],
+            ),
+          for (final key in [
+            if (kind == 'terreno') 'agricultural_exemption',
+            if (kind == 'fabbricato' && title['usage'] != 'appurtenance') ...[
+              'historic',
+              if (title['usage'] == 'available') ...[
+                'uninhabitable',
+                'occupied_unlawfully',
+                'pension_abroad',
+              ],
+              if (title['usage'] == 'loan') 'qualified_loan',
+              if (title['usage'] == 'agreed_rent') 'tenant_main',
+            ],
+            'local_special',
+          ])
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(fiscalFacts[key]!),
+              secondary: switch (key) {
+                'agricultural_exemption' => info(
+                  'Verifica che ricorra una delle esenzioni di legge, per esempio terreno posseduto e condotto da CD o IAP iscritto, oppure terreno in area montana individuata dalla normativa.',
+                ),
+                'tenant_main' => info(
+                  'Il prospetto di Milano richiede entrambe le condizioni per l’aliquota locale agevolata. Per un’altra aliquota applicabile indica la relativa condizione comunale.',
+                ),
+                'qualified_loan' => info(
+                  'Contratto registrato tra genitore e figlio per abitazione principale, con residenza e dimora del comodante nello stesso Comune e rispetto dei limiti sulle abitazioni possedute. A/1, A/8 e A/9 sono escluse.',
+                ),
+                'pension_abroad' => info(
+                  'Una sola abitazione in Italia, non locata né in comodato, posseduta in proprietà o usufrutto. La pensione deve maturare in convenzione internazionale con l’Italia e la residenza deve essere nello Stato estero di assicurazione.',
+                ),
+                'local_special' => info(
+                  'Spunta se trovi una riga specifica nel prospetto, per esempio per accordi locali o categorie. L’app ti chiederà il riferimento e l’aliquota.',
+                ),
+                _ => null,
+              },
+              value: facts.contains(key),
+              onChanged: (v) => setState(() {
+                final updated = facts.toSet();
+                if (v == true) {
+                  updated.add(key);
+                } else {
+                  updated.remove(key);
+                }
+                title['facts'] = updated.toList()..sort();
+                if (key == 'local_special' && v != true)
+                  title.remove('local_case');
+                title['confirmed'] = 0;
+              }),
+            ),
+          if (facts.contains('local_special'))
+            input(
+              'Riferimento alla condizione del prospetto',
+              value: title['local_case'] as String?,
+              required: true,
+              set: (v) => title['local_case'] = v.trim().toLowerCase(),
+              help:
+                  'Usa il nome breve della riga, ad esempio “immobile storico in centro”.',
+            ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: title['confirmed'] == 1,
+            title: Text(switch (title['usage']) {
+              'main_home' =>
+                'Ci vivo abitualmente e qui ho la residenza anagrafica.',
+              'appurtenance' =>
+                'È al servizio durevole dell’abitazione che ho selezionato.',
+              'agreed_rent' =>
+                'Contratto registrato a canone concordato e requisiti del Comune verificati.',
+              'free_rent' =>
+                'È locata con contratto a canone libero registrato.',
+              'loan' =>
+                'È concessa in comodato. Ho verificato il contratto e le condizioni applicabili.',
+              'rural' =>
+                'L’uso è strumentale all’agricoltura e la ruralità è documentata.',
+              _ =>
+                kind == 'fabbricato'
+                    ? 'È a disposizione, senza locazione o comodato.'
+                    : 'Confermo tipologia e valore fiscale per questo periodo.',
+            }),
+            subtitle: const Text(
+              'Ho verificato anche le condizioni comunali e segnalato quelle speciali.',
+            ),
+            onChanged: (v) =>
+                setState(() => title['confirmed'] = v == true ? 1 : 0),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: title['changed'] == 1,
+            title: const Text('Variazione da indicare nel modello F24'),
+            secondary: info(
+              'Spunta se la variazione comporta la presentazione della dichiarazione IMU.',
+            ),
+            onChanged: (v) =>
+                setState(() => title['changed'] = v == true ? 1 : 0),
+          ),
         ],
-        onChanged: (v) => setState(() {
-          title['usage'] = v;
-          title['confirmed'] = 0;
-        }),
-      ),
-      if (title['usage'] != null && title['usage'] != 'other') ...[
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          value: title['confirmed'] == 1,
-          title: Text(switch (title['usage']) {
-            'main_home' =>
-              'Ci vivo abitualmente e qui ho la residenza anagrafica.',
-            'agreed_rent' =>
-              'Contratto registrato ex art. 2, c. 3, L. 431/1998. L’inquilino vi risiede e vi dimora. Ho verificato la conformità all’accordo locale.',
-            'free_rent' => 'È locata con contratto a canone libero registrato.',
-            _ => 'È a disposizione, senza locazione o comodato.',
-          }),
-          subtitle: const Text(
-            'Confermo per tutto il periodo: nessuna condizione speciale, assimilazione o pertinenza da collegare.',
-          ),
-          onChanged: (v) =>
-              setState(() => title['confirmed'] = v == true ? 1 : 0),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          value: title['changed'] == 1,
-          title: const Text('Variazione da dichiarare nel modello F24'),
-          secondary: info(
-            'Spunta se sei tenuto a presentare la dichiarazione IMU per una variazione.',
-          ),
-          onChanged: (v) =>
-              setState(() => title['changed'] = v == true ? 1 : 0),
-        ),
       ],
     ],
     _ => [
@@ -636,7 +890,9 @@ class _HoldingWizardState extends State<HoldingWizard> {
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.event_outlined),
         title: Text(label),
-        subtitle: Text(value ?? 'In corso'),
+        subtitle: Text(
+          value ?? (label.startsWith('Ultimo') ? 'In corso' : 'Scegli la data'),
+        ),
         onTap: () async {
           final date = await showDatePicker(
             context: context,
@@ -696,30 +952,46 @@ class _HoldingWizardState extends State<HoldingWizard> {
             ? asset['income_cents'] as int?
             : decimal(amount!);
         if (cents == null ||
-            cents <= 0 ||
-            !RegExp(
-              r'^[A-F]/\d{1,2}$',
-            ).hasMatch(asset['category'] as String? ?? '')) {
-          throw StateError(
-            'Inserisci la categoria come A/2 e una rendita positiva.',
-          );
+            cents < 0 ||
+            (kind == 'fabbricato' &&
+                !RegExp(
+                  r'^[A-F]/\d{1,2}$',
+                ).hasMatch(asset['category'] as String? ?? ''))) {
+          throw StateError('Controlla categoria e valore fiscale.');
         }
         asset['income_cents'] = cents;
-        asset['valid_from'] ??= '2025-01-01';
+        if (kind != 'fabbricato') {
+          asset['category'] = '';
+          title['usage'] = 'available';
+        }
       }
       if (step == 2 && title['persona'] == null)
         throw StateError('Scegli o aggiungi una persona.');
       if (step == 3) {
-        final n = int.tryParse(numerator ?? title['numerator'].toString()) ?? 0;
-        final d =
-            int.tryParse(denominator ?? title['denominator'].toString()) ?? 0;
+        if (title['valid_from'] == null)
+          throw StateError('Indica il primo giorno di possesso.');
+        final n = percentage
+            ? decimal(sharePercent ?? '', precision: 6) ?? 0
+            : int.tryParse(numerator ?? title['numerator'].toString()) ?? 0;
+        final d = percentage
+            ? 100000000
+            : int.tryParse(denominator ?? title['denominator'].toString()) ?? 0;
         if (n <= 0 || d < n || d > 1000000000)
           throw StateError(
             'La quota deve essere maggiore di zero e al massimo intera.',
           );
-        final gcd = BigInt.from(n).gcd(BigInt.from(d)).toInt();
-        title['numerator'] = n ~/ gcd;
-        title['denominator'] = d ~/ gcd;
+        final divisor = BigInt.from(n).gcd(BigInt.from(d)).toInt();
+        title['numerator'] = n ~/ divisor;
+        title['denominator'] = d ~/ divisor;
+        if (widget.asset == null) asset['valid_from'] ??= title['valid_from'];
+      }
+      if (step == 4 &&
+          title['confirmed'] == 1 &&
+          mainLuxury &&
+          ((title['occupants'] as int? ?? 0) < 1)) {
+        throw StateError(
+          'Indica quanti soggetti passivi usano la casa come abitazione principale.',
+        );
       }
       if (step < 5) {
         setState(() => step++);
@@ -739,8 +1011,4 @@ class _HoldingWizardState extends State<HoldingWizard> {
       if (mounted && busy) setState(() => busy = false);
     }
   }
-}
-
-extension on Object? {
-  String? toStringOrNull() => this?.toString();
 }

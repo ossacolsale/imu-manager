@@ -25,9 +25,46 @@ const usages = {
   'available': 'A disposizione',
   'main_home': 'Abitazione principale',
   'agreed_rent': 'Locazione a canone concordato',
+  'appurtenance': 'Pertinenza di un’abitazione principale',
+  'loan': 'Comodato',
+  'rural': 'Fabbricato rurale strumentale',
   'free_rent': 'Locazione a canone libero',
   'other': 'Altro o non so',
 };
+
+const taxScenarios = {
+  'ordinary': 'Altri fabbricati',
+  'main_home': 'Abitazione principale imponibile e pertinenze',
+  'agreed_rent': 'Canone concordato',
+  'free_rent': 'Canone libero',
+  'loan': 'Comodato',
+  'rural': 'Fabbricato rurale strumentale',
+  'productive_d': 'Fabbricato produttivo del gruppo D',
+  'farmland': 'Terreno agricolo',
+  'building_land': 'Area edificabile',
+};
+
+const fiscalFacts = {
+  'historic': 'Vincolo storico o artistico ai sensi del D.Lgs. 42/2004',
+  'uninhabitable':
+      'Inagibile o inabitabile, inutilizzato e documentato come richiesto dal Comune',
+  'qualified_loan': 'Comodato con riduzione nazionale del 50%',
+  'agricultural_exemption': 'Terreno esente ai sensi del comma 758',
+  'occupied_unlawfully':
+      'Immobile indisponibile per occupazione abusiva denunciata',
+  'tenant_main': 'L’inquilino ha qui residenza anagrafica e dimora abituale',
+  'pension_abroad':
+      'Pensione in convenzione internazionale e residenza nello Stato di assicurazione',
+  'local_special': 'Condizione comunale con aliquota specifica',
+};
+
+String percent(int per100000) {
+  final right = (per100000 % 1000)
+      .toString()
+      .padLeft(3, '0')
+      .replaceFirst(RegExp(r'0+$'), '');
+  return '${per100000 ~/ 1000}${right.isEmpty ? '' : ',$right'}';
+}
 
 Future<void> showProblem(
   BuildContext context,

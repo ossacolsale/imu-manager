@@ -113,6 +113,10 @@ class _HomeState extends State<Home> {
               PopupMenuItem(value: 'backup', child: Text('Esporta backup')),
               PopupMenuItem(value: 'restore', child: Text('Ripristina backup')),
               PopupMenuItem(value: 'rates', child: Text('Aliquota manuale')),
+              PopupMenuItem(
+                value: 'payment',
+                child: Text('Registra un versamento'),
+              ),
             ],
           ),
         ],
@@ -250,6 +254,15 @@ class _HomeState extends State<Home> {
       false;
 
   Future<void> storage(String action) async {
+    if (action == 'payment') {
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ActualPayment(archive, defaultYear(DateTime.now())),
+        ),
+      );
+      return;
+    }
     if (action == 'rates') {
       await Navigator.push<void>(
         context,

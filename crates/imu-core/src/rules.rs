@@ -1,0 +1,353 @@
+use super::{blocked, code_ok, invalid, source_ok, Asset, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Use {
+    Available,
+    MainHome,
+    Appurtenance,
+    AgreedRent,
+    FreeRent,
+    Loan,
+    Rural,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Fact {
+    Historic,
+    Uninhabitable,
+    QualifiedLoan,
+    AgriculturalExemption,
+    OccupiedUnlawfully,
+    PensionAbroad,
+    RetiredCare,
+    LocalSpecial,
+    TenantMain,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Scenario {
+    Ordinary,
+    MainHome,
+    AgreedRent,
+    FreeRent,
+    Loan,
+    Rural,
+    ProductiveD,
+    Farmland,
+    BuildingLand,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Kind {
+    #[default]
+    Fabbricato,
+    Terreno,
+    Area,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Basis {
+    Rendita,
+    RedditoDominicale,
+    ValoreVenale,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BaseRule {
+    pub id: String,
+    pub method: Basis,
+    pub categories: Vec<String>,
+    pub multiplier: u16,
+    pub uplift_percent: u8,
+    pub source: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Effect {
+    Exempt,
+    BasePercent { percent: u8 },
+    TaxPercent { percent: u8 },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Benefit {
+    pub id: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub usage: Option<Use>,
+    #[serde(default)]
+    pub requires: Option<Fact>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    pub effect: Effect,
+    pub source: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Minimum {
+    pub cents: u32,
+    pub inclusive: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Rate {
+    pub year: i32,
+    pub comune: String,
+    #[serde(default)]
+    pub usage: Option<Use>,
+    #[serde(default)]
+    pub scenario: Option<Scenario>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub requires: BTreeSet<Fact>,
+    #[serde(default)]
+    pub local_case: Option<String>,
+    pub per_100000: u16,
+    #[serde(default)]
+    pub minimum_euros: Option<u16>,
+    #[serde(default)]
+    pub minimum: Option<Minimum>,
+    pub source: String,
+}
+
+impl Rate {
+    pub fn scenario(&self) -> Option<Scenario> {
+        self.scenario.or(match self.usage {
+            Some(Use::Available) => Some(Scenario::Ordinary),
+            Some(Use::AgreedRent) => Some(Scenario::AgreedRent),
+            Some(Use::FreeRent) => Some(Scenario::FreeRent),
+            _ => None,
+        })
+    }
+
+    pub fn minimum(&self) -> Option<Minimum> {
+        self.minimum.or(self.minimum_euros.map(|euros| Minimum {
+            cents: u32::from(euros) * 100,
+            inclusive: true,
+        }))
+    }
+
+    fn key(
+        &self,
+    ) -> (
+        i32,
+        &str,
+        Option<Scenario>,
+        Option<&str>,
+        &BTreeSet<Fact>,
+        Option<&str>,
+    ) {
+        (
+            self.year,
+            &self.comune,
+            self.scenario(),
+            self.category.as_deref(),
+            &self.requires,
+            self.local_case.as_deref(),
+        )
+    }
+
+    fn specificity(&self) -> (usize, bool) {
+        (self.requires.len(), self.category.is_some())
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Bundle {
+    pub schema_version: u8,
+    pub id: String,
+    pub years: Vec<i32>,
+    pub bases: Vec<BaseRule>,
+    pub benefits: Vec<Benefit>,
+    pub rates: Vec<Rate>,
+    pub rounding_source: String,
+    pub installments_source: String,
+}
+
+pub(crate) fn sort_and_check_rates(rates: &mut [Rate]) -> bool {
+    rates.sort_by(|a, b| a.key().cmp(&b.key()));
+    rates.windows(2).all(|p| p[0].key() != p[1].key())
+        && rates.iter().all(|r| {
+            let bounds = match r.scenario() {
+                Some(Scenario::ProductiveD) => (760, 1140),
+                Some(Scenario::MainHome) => (0, 680),
+                Some(Scenario::Farmland) => (0, 1060),
+                Some(Scenario::Rural) => (0, 100),
+                Some(_) => (0, 1140),
+                None => return false,
+            };
+            code_ok(&r.comune)
+                && (2020..=2100).contains(&r.year)
+                && source_ok(&r.source)
+                && (bounds.0..=bounds.1).contains(&r.per_100000)
+                && (r.usage.is_some() != r.scenario.is_some())
+                && (r.minimum_euros.is_some() != r.minimum.is_some())
+                && (r.local_case.is_some() == r.requires.contains(&Fact::LocalSpecial))
+                && r.local_case
+                    .as_ref()
+                    .is_none_or(|name| !name.trim().is_empty() && name.len() <= 120)
+        })
+}
+
+impl Bundle {
+    pub fn validate(&mut self) -> Result<()> {
+        self.years.sort_unstable();
+        self.bases.sort_by(|a, b| a.id.cmp(&b.id));
+        self.benefits.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut selectors = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let bases_valid = self.bases.iter_mut().all(|b| {
+            b.categories.sort();
+            let selector = match b.method {
+                Basis::Rendita => {
+                    !b.categories.is_empty()
+                        && b.categories.iter().all(|c| selectors.insert(c.clone()))
+                }
+                Basis::RedditoDominicale => {
+                    b.categories.is_empty() && selectors.insert("terreno".into())
+                }
+                Basis::ValoreVenale => b.categories.is_empty() && selectors.insert("area".into()),
+            };
+            selector
+                && source_ok(&b.id)
+                && ids.insert(b.id.clone())
+                && source_ok(&b.source)
+                && b.multiplier > 0
+                && b.multiplier <= 1000
+                && b.uplift_percent <= 100
+        });
+        let effects_valid = self.benefits.iter().all(|b| {
+            source_ok(&b.id)
+                && ids.insert(b.id.clone())
+                && source_ok(&b.source)
+                && (b.usage.is_some() || b.requires.is_some() || !b.categories.is_empty())
+                && match b.effect {
+                    Effect::Exempt => true,
+                    Effect::BasePercent { percent } | Effect::TaxPercent { percent } => {
+                        (1..100).contains(&percent)
+                    }
+                }
+        });
+        if self.schema_version != 2
+            || !source_ok(&self.id)
+            || !source_ok(&self.rounding_source)
+            || !source_ok(&self.installments_source)
+            || self.years.is_empty()
+            || self.years.iter().any(|y| !(2020..=2100).contains(y))
+            || self.years.windows(2).any(|p| p[0] == p[1])
+            || self.bases.is_empty()
+            || !bases_valid
+            || !effects_valid
+            || !sort_and_check_rates(&mut self.rates)
+        {
+            return Err(invalid("bundle"));
+        }
+        Ok(())
+    }
+
+    pub fn base(&self, a: &Asset) -> Option<&BaseRule> {
+        self.bases.iter().find(|r| match (a.kind, r.method) {
+            (Kind::Fabbricato, Basis::Rendita) => r.categories.contains(&a.category),
+            (Kind::Terreno, Basis::RedditoDominicale) | (Kind::Area, Basis::ValoreVenale) => true,
+            _ => false,
+        })
+    }
+}
+
+/// Cataloghi indicizzati per Comune, anno e fattispecie. Le condizioni locali
+/// restringono il selettore tramite inclusione, senza precedenze implicite tra
+/// condizioni differenti.
+pub(crate) struct Rates<'a> {
+    entries: BTreeMap<(i32, &'a str, Scenario), Vec<(&'a Rate, bool)>>,
+}
+
+impl<'a> Rates<'a> {
+    pub fn new(official: &'a [Rate], manual: &'a [Rate]) -> Self {
+        let mut entries = BTreeMap::<_, Vec<_>>::new();
+        for (rate, is_manual) in official
+            .iter()
+            .map(|r| (r, false))
+            .chain(manual.iter().map(|r| (r, true)))
+        {
+            entries
+                .entry((rate.year, rate.comune.as_str(), rate.scenario().unwrap()))
+                .or_default()
+                .push((rate, is_manual));
+        }
+        Self { entries }
+    }
+
+    pub fn find(
+        &self,
+        a: &Asset,
+        scenario: Scenario,
+        year: i32,
+    ) -> Result<Option<(&'a Rate, bool)>> {
+        let Some(entries) = self.entries.get(&(year, a.comune.as_str(), scenario)) else {
+            return Ok(None);
+        };
+        let applicable: Vec<_> = entries
+            .iter()
+            .copied()
+            .filter(|(r, _)| {
+                r.category.as_ref().is_none_or(|c| *c == a.category)
+                    && r.requires.is_subset(&a.facts)
+                    && r.local_case == a.local_case
+            })
+            .collect();
+        if let Some((official, _)) = applicable.iter().find(|(_, manual)| !manual) {
+            if applicable.iter().any(|(r, manual)| {
+                *manual
+                    && (r.per_100000 != official.per_100000 || r.minimum() != official.minimum())
+            }) {
+                return Err(rate_issue("rate_conflict", a, scenario, year));
+            }
+        }
+        let mut best = None::<(&Rate, bool)>;
+        for candidate in applicable.iter().copied() {
+            let (r, manual) = candidate;
+            if applicable.iter().any(|(other, _)| {
+                r.specificity() < other.specificity()
+                    && r.requires.is_subset(&other.requires)
+                    && (r.category.is_none() || r.category == other.category)
+            }) {
+                continue;
+            }
+            if let Some((old, old_manual)) = best {
+                if r.per_100000 != old.per_100000 || r.minimum() != old.minimum() {
+                    return Err(rate_issue("rate_conflict", a, scenario, year));
+                }
+                if !old_manual {
+                    continue;
+                }
+            }
+            best = Some((r, manual));
+        }
+        Ok(best)
+    }
+}
+
+pub(crate) fn rate_issue(code: &str, a: &Asset, scenario: Scenario, year: i32) -> Value {
+    let mut result = blocked(code, "rate", Some(&a.id));
+    result["diagnostic"]["rate"] = json!({
+        "year":year,"comune":a.comune,"scenario":scenario,"category":a.category,
+        "requires":a.facts,"local_case":a.local_case
+    });
+    result
+}
