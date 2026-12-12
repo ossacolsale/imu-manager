@@ -59,6 +59,8 @@ struct Asset {
     share_track: Option<String>,
     #[serde(default)]
     unknown_basis: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    possession_start_uncertain: bool,
     id: String,
     comune: String,
     regime: String,
@@ -627,7 +629,7 @@ fn evaluate<'a>(
         let mut step = json!({"asset":asset.id,"rule":a.rules.iter().map(|r|r.0).collect::<Vec<_>>().join(", "),
             "source":a.rules.iter().map(|r|r.1).collect::<Vec<_>>().join(" · "),
             "month":a.month,"months":1,"first_semester":i32::from(a.month<=6),"share":exact(&a.share),
-            "base_cents":exact(&a.base),"tax_cents":exact(&ratio(0,1))});
+            "base_cents":exact(&a.base),"tax_cents":exact(&ratio(0,1)),"exempt":a.local.is_none()});
         if let Some((scenario, _)) = a.local {
             if req.operation != Operation::Acconto {
                 let (r, manual, minimum) = rates
@@ -715,6 +717,11 @@ fn calculate(mut req: Request) -> Result<Value> {
     }
     for a in &req.assets {
         let at = Some(a.id.as_str());
+        if a.possession_start_uncertain && taxable_right(a) {
+            let mut issue = blocked("unknown_possession_start", "period", at);
+            issue["diagnostic"]["period_id"] = json!(a.period_id);
+            return Err(issue);
+        }
         if a.regime != "imu" || !code_ok(&a.comune) {
             return Err(blocked(
                 match a.regime.as_str() {

@@ -8,11 +8,34 @@ String euro(int cents) {
   return '${cents < 0 ? '−' : ''}€ $whole,${(cents.abs() % 100).toString().padLeft(2, '0')}';
 }
 
+String amountText(int cents) => euro(cents).replaceFirst('€ ', '');
+
 int? decimal(String raw, {int precision = 2}) {
-  final match = RegExp(r'^(\d+)(?:[,.](\d+))?$').firstMatch(raw.trim());
+  final text = raw.trim();
+  final italian = RegExp(
+    r'^([0-9]{1,3}(?:\.[0-9]{3})+),([0-9]+)$',
+  ).firstMatch(text);
+  final groups = RegExp(r'^[0-9]{1,3}(?:\.[0-9]{3})+$');
+  final normalized = italian != null
+      ? '${italian[1]!.replaceAll('.', '')},${italian[2]}'
+      : groups.hasMatch(text) &&
+            (precision < 3 || text.indexOf('.') != text.lastIndexOf('.'))
+      ? text.replaceAll('.', '')
+      : text;
+  final match = RegExp(r'^(\d+)(?:[,.](\d+))?$').firstMatch(normalized);
   if (match == null || (match[2]?.length ?? 0) > precision) return null;
-  final parts = '${match[1]}${(match[2] ?? '').padRight(precision, '0')}';
-  return int.tryParse(parts);
+  return int.tryParse(
+    '${match[1]}${(match[2] ?? '').padRight(precision, '0')}',
+  );
+}
+
+int? percentageUnits(String raw) {
+  final value = raw.trim();
+  final number = value.endsWith('%')
+      ? value.substring(0, value.length - 1).trim()
+      : value;
+  if (!RegExp(r'^\d+(?:[,.]\d{1,6})?$').hasMatch(number)) return null;
+  return decimal(number, precision: 6);
 }
 
 String phaseLabel(String? value) => switch (value) {

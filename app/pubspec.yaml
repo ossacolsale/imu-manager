@@ -1,7 +1,7 @@
 name: imu_manager
 description: IMU Manager, archivio e calcolo IMU locale.
 publish_to: none
-version: 0.3.0+3
+version: 0.4.0+4
 environment:
   sdk: ^3.10.0
 dependencies:
@@ -9,6 +9,7 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  archive: ^4.7.1
   crypto: ^3.0.6
   drift: ^2.30.0
   ffi: ^2.1.4

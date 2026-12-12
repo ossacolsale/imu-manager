@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
@@ -42,7 +43,24 @@ Future<Json> engine(String op, Json payload) => Isolate.run(
 Future<String?> pdfText(List<int> data) =>
     Isolate.run(() => _call('imu_pdf_text_v1', data)['text'] as String?);
 
-Json _call(String symbol, List<int> bytes) {
+Future<Uint8List> f24Bytes(Uint8List blank, List<List<Json>> pages) =>
+    Isolate.run(() {
+      final header = ByteData(4)..setUint32(0, blank.length);
+      final input = [
+        ...header.buffer.asUint8List(),
+        ...blank,
+        ...utf8.encode(jsonEncode(pages)),
+      ];
+      final output = _callBytes('imu_f24_v1', input);
+      if (output.isEmpty)
+        throw StateError('Impossibile compilare il modello ufficiale.');
+      return output;
+    });
+
+Json _call(String symbol, List<int> bytes) =>
+    jsonDecode(utf8.decode(_callBytes(symbol, bytes))) as Json;
+
+Uint8List _callBytes(String symbol, List<int> bytes) {
   final library = _library();
   final version = library.lookupFunction<Uint32 Function(), int Function()>(
     'imu_abi_version',
@@ -65,10 +83,7 @@ Json _call(String symbol, List<int> bytes) {
       throw StateError('Il motore IMU non ha completato la richiesta.');
     }
     try {
-      return jsonDecode(
-            utf8.decode(output.ref.data.asTypedList(output.ref.length)),
-          )
-          as Json;
+      return Uint8List.fromList(output.ref.data.asTypedList(output.ref.length));
     } finally {
       free(output.ref);
     }

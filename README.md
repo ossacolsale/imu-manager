@@ -16,11 +16,13 @@ Installa Rust, Flutter stabile con supporto desktop Linux, CMake, Clang, Ninja, 
 
 `./imu build` crea il bundle in `app/build/linux/<arch>/release/bundle`. Il primo build scarica le dipendenze. L’app usa la rete per acquisire i prospetti pubblici MEF mancanti. I dati acquisiti restano disponibili offline. `IMU_DATA_DIR` può indicare una cartella dati alternativa per le prove.
 
-Apri **Aggiungi un immobile** e segui le domande. In **Calcolo** puoi registrare l’acconto dalla ricevuta anche senza un calcolo precedente, poi selezionare **Saldo** per una persona o per tutti i contribuenti. Quando la verifica fiscale è completa, **Copia righi F24** rende disponibili i dati per l’home banking. Il PDF F24 resta un’anteprima. In **Storico** trovi i risultati e i prospetti analitici.
+Apri **Aggiungi un immobile** e segui le domande. In **Calcolo** puoi registrare l’acconto dalla ricevuta anche senza un calcolo precedente, poi selezionare **Saldo** per una persona o per tutti i contribuenti. Quando la verifica fiscale è completa, **Copia righi F24** rende disponibili i dati per l’home banking. Con un calcolo attuale e l’anagrafica completa puoi anche generare il PDF sul modello ufficiale. Dal menu **Esporta più F24** puoi produrre più modelli di acconto o saldo in una sola operazione. In **Storico** trovi i risultati e i prospetti analitici.
 
 Per un’aliquota mancante il calcolo cerca il prospetto ufficiale per Comune e anno. Se serve un dato aggiuntivo, propone la fonte e il campo da completare. Quando l’acconto è insufficiente, il saldo ordinario resta distinto dalla regolarizzazione. Apri **Ravvedimento** dal menu o dal calcolo per simulare una data, copiare il rigo F24 e registrare la quietanza.
 
-L’apertura migra gli archivi esistenti. Il menu dell’archivio offre backup e ripristino locali. Il perimetro fiscale e i blocchi sono in [docs/COVERAGE.md](docs/COVERAGE.md).
+L’apertura migra gli archivi esistenti. Il wizard consente di aggiungere più titolari insieme e proporre il diritto complementare di usufrutto o nuda proprietà. I dati dei terreni usano il reddito dominicale per il calcolo.
+
+In **Archivio dati** puoi cambiare cartella o copia di lavoro. Il percorso viene ricordato al riavvio. Con `IMU_DATA_DIR` impostato, la variabile prevale sulla preferenza. Il backup include la cache MEF e accetta le versioni precedenti del formato. Chiudi l’app prima di sincronizzare la cartella su un altro dispositivo. Il perimetro fiscale e i blocchi sono in [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Verifiche mirate
 

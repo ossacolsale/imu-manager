@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "imu-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "num-bigint",
@@ -299,6 +299,7 @@ version = "0.1.0"
 dependencies = [
  "imu-core",
  "lopdf",
+ "serde",
  "serde_json",
 ]
 

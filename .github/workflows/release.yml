@@ -46,7 +46,7 @@ jobs:
             exit 0
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "IMU Manager $TAG" --notes "Pacchetti portatili Linux e Windows x64, con checksum SHA-256. Copertura IMU ordinaria 2025–2026 e ravvedimento entro i tassi verificati. Prospetti MEF complessi, casi temporali incerti e versamenti tardivi non riconciliati possono richiedere verifica. Il PDF F24 è un’anteprima. Usare i righi fiscali validati disponibili nell’app." || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url
+            --title "IMU Manager $TAG" --notes "Pacchetti portatili Linux e Windows x64, con checksum SHA-256. Copertura IMU ordinaria 2025–2026 e ravvedimento entro i tassi verificati. Prospetti MEF complessi, casi temporali incerti e versamenti tardivi non riconciliati possono richiedere verifica. Il PDF F24 ufficiale richiede un calcolo valido e un’anagrafica completa. Le anteprime restano contrassegnate." || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url
 
   linux:
     needs: release
@@ -75,6 +75,7 @@ jobs:
           test -s "$bundle/data/flutter_assets/assets/rules.json"
           test -s "$bundle/data/flutter_assets/assets/comuni.json"
           test -s "$bundle/data/flutter_assets/assets/f24-semplificato.png"
+          test -s "$bundle/data/flutter_assets/assets/f24-ade.pdf"
           test -s "$bundle/lib/libimu_ffi.so"
           test -s "$bundle/lib/libflutter_linux_gtk.so"
           test -s "$bundle/lib/libsqlite3.so"
@@ -123,7 +124,8 @@ jobs:
           $files = @('imu_manager.exe', 'imu_ffi.dll', 'flutter_windows.dll', 'sqlite3.dll',
                      'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll',
                      'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/assets/rules.json',
-                     'data/flutter_assets/assets/comuni.json', 'data/flutter_assets/assets/f24-semplificato.png')
+                     'data/flutter_assets/assets/comuni.json', 'data/flutter_assets/assets/f24-semplificato.png',
+                     'data/flutter_assets/assets/f24-ade.pdf')
           foreach ($file in $files) {
             if (!(Test-Path "$bundle/$file") -or (Get-Item "$bundle/$file").Length -le 0) { throw "File assente: $file" }
           }

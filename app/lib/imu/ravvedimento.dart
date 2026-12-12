@@ -5,6 +5,10 @@ import '../assets/holdings.dart';
 import '../native/engine.dart';
 import '../storage/db.dart';
 import 'presentation.dart';
+import 'civil_input.dart';
+import '../people/picker.dart';
+import '../reports/documents.dart';
+import '../reports/f24.dart';
 
 String f24Line(Json row) {
   String flag(String key) => row[key] == true ? 'Sì' : 'No';
@@ -52,14 +56,13 @@ class _RavvedimentoState extends State<Ravvedimento> {
   late String phase = widget.proposal['phase'] as String? ?? 'acconto';
   late String code = widget.proposal['comune'] as String? ?? '';
   late String tributo = widget.proposal['tributo'] as String? ?? '3918';
-  late String principal = widget.proposal['due_cents'] == null
-      ? ''
-      : ((widget.proposal['due_cents'] as int) / 100).toStringAsFixed(2);
+  late String principal = widget.proposal['due_cents'] is int
+      ? amountText(widget.proposal['due_cents'] as int)
+      : '';
   late String count = widget.proposal['count']?.toString() ?? '';
-  late String deduction =
-      ((widget.proposal['deduction_cents'] as int? ?? 0) / 100).toStringAsFixed(
-        2,
-      );
+  late String deduction = amountText(
+    widget.proposal['deduction_cents'] as int? ?? 0,
+  );
   late bool changed = widget.proposal['changed'] == true;
   bool confirmed = false,
       notified = false,
@@ -118,18 +121,14 @@ class _RavvedimentoState extends State<Ravvedimento> {
           if (step == 0) ...[
             FutureBuilder(
               future: people,
-              builder: (_, snapshot) => DropdownButtonFormField<String>(
-                initialValue: person,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Persona'),
-                items: [
-                  for (final p in snapshot.data ?? <Json>[])
-                    DropdownMenuItem(
-                      value: p['id'] as String,
-                      child: Text('${p['first']} ${p['last']}'),
-                    ),
-                ],
-                onChanged: busy ? null : (v) => edit(() => person = v),
+              builder: (_, snapshot) => OutlinedButton.icon(
+                onPressed: busy ? null : pickPerson,
+                icon: const Icon(Icons.person_search_outlined),
+                label: Text(
+                  personName(
+                    snapshot.data?.where((p) => p['id'] == person).firstOrNull,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -216,7 +215,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
             ),
             ListTile(
               title: const Text('Quando paghi?'),
-              subtitle: Text(civil(date)),
+              subtitle: Text(displayDate(civil(date))),
               trailing: const Icon(Icons.calendar_today_outlined),
               onTap: busy ? null : chooseDate,
             ),
@@ -266,7 +265,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
                 const Text('Il capitale della rata risulta già riconciliato.')
               else ...[
                 Text(
-                  'Scadenza ${preview['due_date']} · ${preview['days']} giorni di ritardo',
+                  'Scadenza ${displayDate(preview['due_date'] as String?)} · ${preview['days']} giorni di ritardo',
                 ),
                 Text(
                   'Imposta ${euro(preview['principal_cents'] as int)} · Sanzione ${euro(preview['penalty_cents'] as int)} · Interessi ${euro(preview['interest_cents'] as int)}',
@@ -280,6 +279,12 @@ class _RavvedimentoState extends State<Ravvedimento> {
                   icon: const Icon(Icons.copy),
                   label: const Text('Copia rigo F24'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : exportRavvedimento,
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('PDF F24 ufficiale'),
+                ),
+
                 if (!date.isAfter(DateTime.now())) ...[
                   input(
                     'Riferimento alla quietanza',
@@ -338,14 +343,48 @@ class _RavvedimentoState extends State<Ravvedimento> {
     }
   }
 
+  Future<void> pickPerson() async {
+    final selected = await choosePerson(context, widget.archive);
+    if (selected != null && mounted)
+      edit(() => person = selected['id'] as String);
+  }
+
+  Future<void> exportRavvedimento() async {
+    setState(() => busy = true);
+    try {
+      final current = await widget.archive.previewRavvedimento(
+        person!,
+        entered!,
+      );
+      if (current['status'] != 'ok' ||
+          current['payment_total_cents'] != result?['payment_total_cents'] ||
+          current['principal_cents'] != result?['principal_cents']) {
+        throw StateError(
+          'Il prospetto è cambiato. Calcola di nuovo il ravvedimento.',
+        );
+      }
+      final taxpayer = (await widget.archive.people()).singleWhere(
+        (p) => p['id'] == person,
+      );
+      final bytes = await officialF24([(current, taxpayer)]);
+      await exportPdf(bytes, 'f24-ravvedimento-$year-$phase');
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> chooseDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: date,
-      firstDate: DateTime(2025),
-      lastDate: DateTime(2030),
+    final selected = await askDate(
+      context,
+      'Data prevista di pagamento',
+      civil(date),
+      first: DateTime(2025),
+      last: DateTime(2030),
     );
-    if (picked != null && mounted) edit(() => date = picked);
+    if (selected != null && mounted)
+      edit(() => date = DateTime.parse(selected));
   }
 
   Future<void> calculate() async {

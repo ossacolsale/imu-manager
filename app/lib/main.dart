@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'assets/holdings.dart';
@@ -10,19 +9,24 @@ import 'imu/calculations.dart';
 import 'imu/presentation.dart';
 import 'imu/ravvedimento.dart';
 import 'people/people.dart';
+import 'reports/batch_f24.dart';
 import 'storage/db.dart';
+import 'storage/location.dart';
+import 'storage/settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final support = await getApplicationSupportDirectory();
-  final root = Directory(
-    Platform.environment['IMU_DATA_DIR'] ?? p.join(support.path, 'imu-manager'),
+  final location = ArchiveLocation(
+    support,
+    override: Platform.environment['IMU_DATA_DIR'],
   );
-  runApp(ImuManager(Archive.open(root)));
+  runApp(ImuManager(location.open(), preferences: location));
 }
 
 class ImuManager extends StatelessWidget {
-  const ImuManager(this.archive, {super.key});
+  const ImuManager(this.archive, {super.key, this.preferences});
+  final ArchiveLocation? preferences;
   final Future<Archive> archive;
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -52,6 +56,28 @@ class ImuManager extends StatelessWidget {
           return Scaffold(
             body: PageBody(
               title: 'Archivio non disponibile',
+              action: preferences == null
+                  ? null
+                  : OutlinedButton(
+                      onPressed: () async {
+                        final reopened = await Navigator.push<Archive>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ArchiveSettings(preferences!, null),
+                          ),
+                        );
+                        if (reopened != null && context.mounted) {
+                          await Navigator.pushReplacement<void, void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  Home(reopened, preferences: preferences),
+                            ),
+                          );
+                        }
+                      },
+                      child: const Text('Archivio dati'),
+                    ),
               child: Text(
                 snapshot.error is StateError
                     ? (snapshot.error as StateError).message
@@ -63,14 +89,15 @@ class ImuManager extends StatelessWidget {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
           );
-        return Home(snapshot.data!);
+        return Home(snapshot.data!, preferences: preferences);
       },
     ),
   );
 }
 
 class Home extends StatefulWidget {
-  const Home(this.archive, {super.key});
+  const Home(this.archive, {super.key, this.preferences});
+  final ArchiveLocation? preferences;
   final Archive archive;
   @override
   State<Home> createState() => _HomeState();
@@ -110,9 +137,18 @@ class _HomeState extends State<Home> {
             tooltip: 'Archivio e backup',
             enabled: !busy,
             onSelected: storage,
-            itemBuilder: (_) => const [
+            itemBuilder: (_) => [
+              if (widget.preferences != null)
+                const PopupMenuItem(
+                  value: 'location',
+                  child: Text('Archivio dati'),
+                ),
               PopupMenuItem(value: 'backup', child: Text('Esporta backup')),
               PopupMenuItem(value: 'restore', child: Text('Ripristina backup')),
+              const PopupMenuItem(
+                value: 'batch',
+                child: Text('Esporta più F24'),
+              ),
               PopupMenuItem(value: 'rates', child: Text('Aliquota manuale')),
               PopupMenuItem(value: 'ravvedimento', child: Text('Ravvedimento')),
               PopupMenuItem(
@@ -256,6 +292,27 @@ class _HomeState extends State<Home> {
       false;
 
   Future<void> storage(String action) async {
+    if (action == 'location' && widget.preferences != null) {
+      final next = await Navigator.push<Archive>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ArchiveSettings(widget.preferences!, archive),
+        ),
+      );
+      if (next != null && mounted)
+        setState(() {
+          archive = next;
+          selected = 0;
+        });
+      return;
+    }
+    if (action == 'batch') {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => BatchF24(archive)),
+      );
+      return;
+    }
     if (action == 'ravvedimento') {
       await Navigator.push<bool>(
         context,

@@ -7,6 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:imu_manager/main.dart';
 import 'package:imu_manager/native/engine.dart';
 import 'package:imu_manager/reports/documents.dart';
+import 'package:imu_manager/reports/f24.dart';
+import 'package:imu_manager/people/picker.dart';
+import 'package:imu_manager/imu/civil_input.dart';
+import 'package:imu_manager/imu/presentation.dart';
+import 'package:imu_manager/storage/location.dart';
 import 'package:imu_manager/storage/db.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -52,18 +57,16 @@ void main() {
 
     Future<void> putDate(String label, String date) async {
       await tap(label);
-      await tester.tap(find.byIcon(Icons.edit_outlined).last);
-      await tester.pumpAndSettle();
       await tester.enterText(
         find
             .descendant(
-              of: find.byType(DatePickerDialog),
+              of: find.byType(AlertDialog),
               matching: find.byType(TextField),
             )
             .last,
         date,
       );
-      await tap('OK');
+      await tap('Usa data');
     }
 
     await tester.pumpAndSettle();
@@ -78,24 +81,22 @@ void main() {
     await tester.enterText(inputs.at(1), 'A/2');
     await tester.enterText(inputs.at(2), '500,00');
     await tap('Continua');
+    await tap('Scegli una persona');
     await tap('Aggiungi una persona');
     await tester.enterText(inputs.at(0), 'Ada');
     await tester.enterText(inputs.at(1), 'Esempio');
     await tap('Salva persona');
-    await tap('Persona');
     await tap('Ada Esempio');
     await tap('Continua');
-    await tap('Inserisci la quota in percentuale');
-    await tester.enterText(inputs.first, '100');
+    await tester.enterText(inputs.first, '100%');
     await putDate('Primo giorno di possesso', '01/01/2026');
     await tap('Continua');
     await tap('Uso per questo periodo');
     await tap('A disposizione');
-    await tap('È a disposizione, senza locazione o comodato.');
     await tap('Continua');
-    await tap('Salva immobile e periodo');
+    await tap('Salva immobile e titolari');
     await tap('Calcolo');
-    await tap('Persona');
+    await tap('Scegli una persona o un gruppo');
     await tap('Ada Esempio');
     await tap('Continua');
     await tap('Confermo di aver incluso tutti gli immobili della persona.');
@@ -162,6 +163,33 @@ void main() {
     if (path != null) {
       await File('$path/f24.pdf').writeAsBytes(preview);
       await File('$path/prospetto.pdf').writeAsBytes(report);
+      final identity = <String, dynamic>{
+        'first': 'Mario',
+        'last': 'Rossi',
+        'cf': 'RSSMRA80A01H501U',
+        'born': '1980-01-01',
+        'sex': 'M',
+        'birth_place': 'Roma',
+        'birth_province': 'RM',
+        'birth_code': 'H501',
+      };
+      final example = {
+        ...computed,
+        'rows': [
+          {
+            ...(computed['rows'] as List).single as Json,
+            'changed': true,
+            'tributo': '3912',
+            'deduction_cents': 1250,
+          },
+        ],
+      };
+      final official = await officialF24([
+        (example, identity),
+        (example, identity),
+      ]);
+      await File('$path/f24-ufficiale.pdf').writeAsBytes(official);
+      expect(ascii.decode(official.take(4).toList()), '%PDF');
     }
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -414,4 +442,191 @@ void main() {
       await restored.close();
     }
   });
+  testWidgets(
+    'Quote complementari, agrumeto, recupero v3 e archivio completo',
+    (tester) async {
+      expect(parseDate('29/02/2024'), '2024-02-29');
+      expect(parseDate('29/02/2025'), isNull);
+      expect(parseDate('2026-04-31'), isNull);
+      expect(parseDate('9.5.2026'), '2026-05-09');
+      expect(percentageUnits('33,333333%'), percentageUnits('33.333333'));
+      expect(percentageUnits('50%'), 50000000);
+      expect(decimal('1.234,56'), 123456);
+      expect(decimal('1234.56'), 123456);
+      final root = await Directory.systemTemp.createTemp('imu-v4-');
+      addTearDown(() async => root.delete(recursive: true));
+      final pref = ArchiveLocation(Directory('${root.path}/config'));
+      final db = await pref.open();
+      final a = <String, dynamic>{
+        'label': 'Agrumeto',
+        'comune': 'F205',
+        'kind': 'terreno',
+        'category': '',
+        'income_cents': 5000,
+        'quality': 'AGRUMETO',
+        'valid_from': '1900-01-01',
+      };
+      for (final name in ['Ada', 'Bruno', 'Carla', 'Dina']) {
+        await db.savePerson({'first': name, 'last': 'Esempio'});
+      }
+      await db.changeGroup(null, 'Mia famiglia');
+      final group = (await db.groups()).single['id'] as String;
+      final people = {
+        for (final p in await db.people()) p['first'] as String: p,
+      };
+      await db.savePerson({
+        ...people['Ada']!,
+        'group_ids': [group, group],
+      }, previous: people['Ada']);
+      expect(
+        (await db.people())
+            .where((p) => matchesPerson(p, 'famiglia esempio Ada'))
+            .length,
+        1,
+      );
+      Json title(String first, String right, int denominator, [String? link]) =>
+          {
+            'persona': people[first]!['id'],
+            'right_type': right,
+            'numerator': 1,
+            'denominator': denominator,
+            'valid_from': '1900-01-01',
+            'start_unspecified': true,
+            'known_from': '2026-01-01',
+            'usage': null,
+            'confirmed': 0,
+            'changed': 0,
+            if (link != null) 'complement_group': link,
+          };
+      await db.saveHoldings(a, [
+        title('Ada', 'ownership', 2),
+        title('Ada', 'bare', 2, 'agrumeto'),
+        title('Bruno', 'usufruct', 2, 'agrumeto'),
+      ]);
+      await db.saveHoldings(
+        {...a, 'label': 'Uno a molti'},
+        [
+          title('Ada', 'bare', 2, 'molti'),
+          title('Bruno', 'usufruct', 4, 'molti'),
+          title('Carla', 'usufruct', 4, 'molti'),
+        ],
+      );
+      await db.saveHoldings(
+        {...a, 'label': 'Molti a uno'},
+        [
+          title('Ada', 'bare', 4, 'molti'),
+          title('Dina', 'bare', 4, 'molti'),
+          title('Bruno', 'usufruct', 2, 'molti'),
+        ],
+      );
+      final properties = await db.properties();
+      final agrumeto = properties.singleWhere((p) => p['label'] == 'Agrumeto');
+      final assetId = agrumeto['id'] as String;
+      final before = (await db.cadastralHistory(assetId)).single;
+      await db.changeCadastral(
+        before,
+        '',
+        5100,
+        '1900-01-01',
+        event: 'edit',
+        values: {
+          'quality': 'AGRUMETO',
+          'class': '2',
+          'sheet': '11',
+          'parcel': '20',
+          'agrarian_cents': 1400,
+          'surface_m2': 2400,
+        },
+      );
+      final after = (await db.cadastralHistory(assetId)).single;
+      expect(after['sheet'], '11');
+      expect(after['category'], '');
+      expect(jsonDecode(after['extra'] as String)['quality'], 'AGRUMETO');
+      expect(properties.length, 3);
+      for (final p in properties) {
+        expect((await db.titles(p['id'] as String)).length, 3);
+      }
+      final ada = people['Ada']!['id'] as String;
+      final current = await db.assemble(
+        ada,
+        2026,
+        'annual',
+        true,
+        DateTime(2026, 12, 12),
+      );
+      final outcome = await engine('calculate', current);
+      expect(outcome['remaining_cents'], 4600, reason: jsonEncode(outcome));
+      final uncertain = await db.assemble(
+        ada,
+        2025,
+        'annual',
+        true,
+        DateTime(2026, 12, 12),
+      );
+      expect(
+        (await engine('calculate', uncertain))['diagnostic']['code'],
+        'unknown_possession_start',
+      );
+
+      await db.consolidateUsufruct(agrumeto, 'agrumeto', '2026-07-01');
+      final resultingTitles = await db.titles(assetId);
+      expect(
+        resultingTitles.where((t) => t['right_type'] == 'ownership').length,
+        2,
+      );
+      expect(
+        resultingTitles.where((t) => t['valid_to'] == '2026-07-01').length,
+        2,
+      );
+
+      if (Platform.environment['IMU_TEST_MEF_CACHE']
+          case final String official) {
+        await db.mef.directory.create();
+        await File(
+          '$official/2025-G273.json',
+        ).copy('${db.mef.directory.path}/2025-G273.json');
+      }
+      final backup = await db.backup();
+      final destination = await Directory('${root.path}/destinazione').create();
+      final switched = await pref.switchTo(
+        destination,
+        current: db,
+        existing: false,
+        backup: backup,
+      );
+      expect((await switched.titles(assetId)).length, 4);
+      if (Platform.environment['IMU_TEST_MEF_CACHE'] != null) {
+        expect(
+          (await switched.mef.cached(2025, 'G273'))?['status'],
+          'effective',
+        );
+      }
+      await switched.close();
+      await pref.close();
+      final next = await pref.open();
+      expect(next.root.absolute.path, destination.absolute.path);
+      await next.close();
+      await pref.close();
+
+      if (Platform.environment['IMU_TEST_V3_ARCHIVE'] case final String v3) {
+        final migrated = await Archive.open(Directory(v3), existingOnly: true);
+        expect(
+          (await migrated.properties()).single['label'],
+          'Casa sintetica v3',
+        );
+        final request = await migrated.assemble(
+          'sintetico-v3',
+          2026,
+          'saldo',
+          true,
+          DateTime(2026, 12, 12),
+          paymentsConfirmed: true,
+        );
+        final calibrated = await engine('calculate', request);
+        expect(calibrated['payment_total_cents'], 47900);
+        expect((await migrated.history()).single['id'], 'calcolo-v3');
+        await migrated.close();
+      }
+    },
+  );
 }

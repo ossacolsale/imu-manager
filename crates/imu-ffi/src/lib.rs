@@ -1,3 +1,5 @@
+mod f24;
+
 use std::{panic::catch_unwind, ptr, slice};
 
 #[repr(C)]
@@ -32,6 +34,15 @@ pub unsafe extern "C" fn imu_pdf_text_v1(input: *const u8, len: usize, out: *mut
             doc.extract_text_with_limit(&pages, 8 * 1024 * 1024).ok()
         })();
         serde_json::to_vec(&serde_json::json!({"text": result})).unwrap()
+    })
+}
+
+/// # Safety
+/// Supply readable template and field data and a writable output buffer.
+#[no_mangle]
+pub unsafe extern "C" fn imu_f24_v1(input: *const u8, len: usize, out: *mut ImuBuffer) -> i32 {
+    call(input, len, out, |bytes| {
+        f24::render(bytes).unwrap_or_default()
     })
 }
 

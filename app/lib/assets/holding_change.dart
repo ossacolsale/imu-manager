@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../imu/presentation.dart';
+import '../imu/civil_input.dart';
+import '../people/picker.dart';
 import '../native/engine.dart';
 import '../storage/db.dart';
 import 'holdings.dart';
@@ -24,7 +26,7 @@ class _HoldingChangeState extends State<HoldingChange> {
   String? buyer, right, usage;
   String fraction = '';
   DateTime? date;
-  bool busy = false, changed = false;
+  bool busy = false, changed = false, outside = false;
 
   bool get transfers => ['sale', 'donation', 'inheritance'].contains(event);
   Json? get period =>
@@ -64,6 +66,7 @@ class _HoldingChangeState extends State<HoldingChange> {
                 : (v) => setState(() {
                     event = v!;
                     buyer = null;
+                    outside = false;
                   }),
           ),
           const SizedBox(height: 12),
@@ -90,32 +93,38 @@ class _HoldingChangeState extends State<HoldingChange> {
                     selected = v;
                     date = null;
                     buyer = null;
+                    outside = false;
                   }),
           ),
           if (transfers) ...[
             const SizedBox(height: 12),
             FutureBuilder(
               future: people,
-              builder: (_, snapshot) => DropdownButtonFormField<String>(
-                key: ValueKey(selected),
-                initialValue: buyer ?? '',
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Chi acquista?'),
-                items: [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('Persona fuori dall’archivio'),
-                  ),
-                  for (final p in snapshot.data ?? <Json>[])
-                    if (p['id'] != period?['persona'])
-                      DropdownMenuItem(
-                        value: p['id'] as String,
-                        child: Text('${p['first']} ${p['last']}'),
-                      ),
-                ],
-                onChanged: busy
-                    ? null
-                    : (v) => setState(() => buyer = v == '' ? null : v),
+              builder: (_, snapshot) => OutlinedButton.icon(
+                onPressed: busy ? null : chooseBuyer,
+                icon: const Icon(Icons.person_search_outlined),
+                label: Text(
+                  buyer == null
+                      ? 'Scegli chi acquista'
+                      : personName(
+                          snapshot.data
+                              ?.where((p) => p['id'] == buyer)
+                              .firstOrNull,
+                        ),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () => setState(() {
+                      buyer = null;
+                      outside = true;
+                    }),
+              child: Text(
+                outside
+                    ? 'Persona fuori dall’archivio selezionata'
+                    : 'Persona fuori dall’archivio',
               ),
             ),
             const SizedBox(height: 12),
@@ -153,7 +162,10 @@ class _HoldingChangeState extends State<HoldingChange> {
           ListTile(
             title: const Text('Da quale giorno?'),
             subtitle: Text(
-              date == null ? 'Scegli la data di effetto' : civil(date!),
+              displayDate(
+                date == null ? null : civil(date!),
+                empty: 'Scegli la data di effetto',
+              ),
             ),
             trailing: const Icon(Icons.calendar_today_outlined),
             onTap: busy || period == null ? null : chooseDate,
@@ -172,6 +184,20 @@ class _HoldingChangeState extends State<HoldingChange> {
     ),
   );
 
+  Future<void> chooseBuyer() async {
+    final current = period?['persona'];
+    final selected = await choosePerson(
+      context,
+      widget.archive,
+      exclude: {if (current is String) current},
+    );
+    if (selected != null && mounted)
+      setState(() {
+        buyer = selected['id'] as String;
+        outside = false;
+      });
+  }
+
   Future<void> chooseDate() async {
     final p = period!;
     final from = DateTime.parse(offsetCivil(p['valid_from'] as String, 1));
@@ -179,20 +205,15 @@ class _HoldingChangeState extends State<HoldingChange> {
         ? DateTime(2100)
         : DateTime.parse(offsetCivil(p['valid_to'] as String, -1));
     if (until.isBefore(from)) return;
-    final now = DateTime.now();
-    final selected = await showDatePicker(
-      context: context,
-      firstDate: from,
-      lastDate: until,
-      initialDate:
-          date ??
-          (now.isBefore(from)
-              ? from
-              : now.isAfter(until)
-              ? until
-              : now),
+    final selected = await askDate(
+      context,
+      'Data di effetto',
+      date == null ? null : civil(date!),
+      first: from,
+      last: until,
     );
-    if (selected != null && mounted) setState(() => date = selected);
+    if (selected != null && mounted)
+      setState(() => date = DateTime.parse(selected));
   }
 
   (int, int)? share() {
@@ -202,14 +223,8 @@ class _HoldingChangeState extends State<HoldingChange> {
       final d = int.tryParse(match[2]!);
       if (n != null && d != null) return (n, d);
     }
-    if (fraction.endsWith('%')) {
-      final n = decimal(
-        fraction.substring(0, fraction.length - 1).trim(),
-        precision: 6,
-      );
-      if (n != null) return (n, 100000000);
-    }
-    return null;
+    final value = percentageUnits(fraction);
+    return value == null ? null : (value, 100000000);
   }
 
   Future<void> save() async {
@@ -217,6 +232,8 @@ class _HoldingChangeState extends State<HoldingChange> {
     try {
       final day = civil(date!);
       if (transfers) {
+        if (buyer == null && !outside)
+          throw StateError('Indica chi acquisisce il diritto.');
         final quota = share();
         if (quota == null)
           throw StateError('Indica la quota trasferita, per esempio 1/2.');

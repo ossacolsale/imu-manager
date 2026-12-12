@@ -1,7 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import '../imu/presentation.dart';
+import '../imu/civil_input.dart';
+import 'cadastral_fields.dart';
+import 'shares.dart';
 import '../native/engine.dart';
-import '../people/people.dart';
+import '../people/picker.dart';
 import '../storage/db.dart';
 import 'holding_change.dart';
 
@@ -16,16 +21,32 @@ const rights = {
   'other': 'Altro diritto',
 };
 
-Future<Json?> chooseComune(BuildContext context, Archive archive) =>
-    showModalBottomSheet<Json>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _ComunePicker(archive),
-    );
+String startLabel(Json row) => row['start_unspecified'] == true
+    ? 'Data non precisata'
+    : displayDate(row['valid_from'] as String?);
+
+String usageChoice(String value) => switch (value) {
+  'main_home' => 'Abitazione principale · residenza e dimora abituale',
+  'agreed_rent' => 'Locazione registrata a canone concordato',
+  'free_rent' => 'Locazione registrata a canone libero',
+  'rural' => 'Fabbricato rurale strumentale documentato',
+  _ => usages[value]!,
+};
+
+Future<Json?> chooseComune(
+  BuildContext context,
+  Archive archive, {
+  String? at,
+}) => showModalBottomSheet<Json>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => _ComunePicker(archive, at: at),
+);
 
 class _ComunePicker extends StatefulWidget {
-  const _ComunePicker(this.archive);
+  const _ComunePicker(this.archive, {this.at});
+  final String? at;
   final Archive archive;
   @override
   State<_ComunePicker> createState() => _ComunePickerState();
@@ -55,7 +76,7 @@ class _ComunePickerState extends State<_ComunePicker> {
           ),
           Expanded(
             child: FutureBuilder(
-              future: widget.archive.comuni(query),
+              future: widget.archive.comuni(query, at: widget.at),
               builder: (context, snapshot) {
                 if (snapshot.hasError)
                   return const Center(
@@ -93,42 +114,163 @@ class Holdings extends StatefulWidget {
 }
 
 class _HoldingsState extends State<Holdings> {
+  late Future<List<Json>> index = widget.archive.propertyIndex();
+  String query = '';
+  bool archived = false;
+  final int year = DateTime.now().year >= 2026 ? 2026 : 2025;
+
   @override
   Widget build(BuildContext context) => PageBody(
     title: 'Immobili',
-    caption:
-        'Una scheda per immobile, con i periodi e le quote di ciascuna persona.',
     action: FilledButton.icon(
-      onPressed: () => start(),
+      onPressed: start,
       icon: const Icon(Icons.add_home_outlined),
       label: const Text('Aggiungi immobile'),
     ),
-    child: FutureBuilder(
-      future: widget.archive.properties(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError)
-          return const Text('Impossibile leggere gli immobili.');
-        if (!snapshot.hasData) return const LinearProgressIndicator();
-        final rows = snapshot.data!;
-        return Panel(
-          children: rows.isEmpty
-              ? [const Text('Nessun immobile in archivio.')]
-              : [
-                  for (final row in rows)
-                    ListTile(
-                      leading: const Icon(Icons.home_outlined),
-                      title: Text(row['label'] as String),
-                      subtitle: Text(
-                        '${row['comune']} · ${row['category']} · rendita ${euro(row['income_cents'] as int)}',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => open(row),
-                    ),
+    child: Panel(
+      children: [
+        input(
+          'Cerca immobile, Comune, visura, titolare o gruppo',
+          set: (v) => setState(() => query = v),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Mostra archiviati'),
+          value: archived,
+          onChanged: (v) => setState(() => archived = v == true),
+        ),
+        FutureBuilder(
+          future: index,
+          builder: (context, snap) {
+            if (snap.hasError)
+              return const Text('Impossibile leggere gli immobili.');
+            if (!snap.hasData) return const LinearProgressIndicator();
+            final groups = <String, (String, List<Json>)>{};
+            for (final row in snap.data!) {
+              if (!archived && row['archived'] == 1) continue;
+              final owners = (row['owners'] as List).cast<Json>();
+              final names = <String, String>{
+                for (final person in owners)
+                  for (final group in personGroups(person))
+                    group['id'] as String: group['label'] as String,
+              };
+              if (!matchesText(query, [
+                for (final k in [
+                  'label',
+                  'comune',
+                  'comune_name',
+                  'category',
+                  'sheet',
+                  'parcel',
+                  'unit',
+                  'extra',
+                ])
+                  row[k],
+                ...owners.expand((p) => [personName(p), p['cf']]),
+                ...names.values,
+              ]))
+                continue;
+              if (names.isEmpty || row['archived'] == 1) {
+                (groups[row['archived'] == 1 ? 'archive' : 'none'] ??= (
+                  row['archived'] == 1 ? 'Archiviati' : 'Senza gruppo',
+                  <Json>[],
+                )).$2.add(row);
+              } else {
+                for (final e in names.entries) {
+                  (groups[e.key] ??= (e.value, <Json>[])).$2.add(row);
+                }
+              }
+            }
+            final sections = groups.values.toList()
+              ..sort((a, b) => a.$1.compareTo(b.$1));
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (sections.isEmpty)
+                  const ListTile(title: Text('Nessun immobile trovato.')),
+                for (final (label, rows) in sections) ...[
+                  const Divider(),
+                  Text(label, style: Theme.of(context).textTheme.titleMedium),
+                  for (final row in rows) tile(row),
                 ],
-        );
-      },
+              ],
+            );
+          },
+        ),
+      ],
     ),
   );
+
+  Widget tile(Json row) {
+    final kind = row['kind'];
+    final category = row['category'] as String;
+    final acquired = (row['rights'] as List)
+        .cast<Json>()
+        .where(
+          (t) => activeOn(t, '$year-12-31') && t['start_unspecified'] != true,
+        )
+        .toList();
+    Share sum(Iterable<Json> rows) =>
+        rows.fold(Share.zero, (acc, t) => acc + Share.of(t));
+    final taxable = sum(acquired.where((t) => t['right_type'] != 'bare'));
+    final underlying = sum(
+      acquired.where((t) => ['bare', 'ownership'].contains(t['right_type'])),
+    );
+    final minimum = taxable.compareTo(underlying) > 0 ? taxable : underlying;
+    final upper =
+        taxable + sum(acquired.where((t) => t['right_type'] == 'bare'));
+    final maximum = upper.compareTo(Share.one) > 0 ? Share.one : upper;
+    final haveBoth = minimum.compareTo(maximum) != 0;
+    final type = switch (kind) {
+      'terreno' => 'Terreno agricolo',
+      'area' => 'Area edificabile',
+      _ =>
+        RegExp(r'^A/(?:[1-9]|11)$').hasMatch(category)
+            ? 'Abitazione'
+            : 'Fabbricato',
+    };
+    final icon = switch (type) {
+      'Terreno agricolo' => Icons.agriculture_outlined,
+      'Area edificabile' => Icons.map_outlined,
+      'Abitazione' => Icons.home_outlined,
+      _ => Icons.business_outlined,
+    };
+    final subjects = (row['owners'] as List).length;
+    final status = row['imu_status'];
+    final date = displayDate('$year-12-31');
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(row['label'] as String),
+      subtitle: Text(
+        '${row['comune_name'] ?? row['comune']} · $type · $subjects ${subjects == 1 ? 'persona' : 'persone'}',
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message:
+                'Quota sottostante censita al $date. Le quote complementari possono sovrapporsi.',
+            child: Text(haveBoth ? '≥ ${minimum.label}' : minimum.label),
+          ),
+          const SizedBox(width: 8),
+          Tooltip(
+            message: switch (status) {
+              'due' => 'IMU dovuta nel $year per almeno un titolare censito',
+              'exempt' =>
+                'Interamente esente nel $year per le quote verificate',
+              _ => 'Situazione IMU $year da determinare',
+            },
+            child: Icon(switch (status) {
+              'due' => Icons.euro,
+              'exempt' => Icons.money_off,
+              _ => Icons.help_outline,
+            }),
+          ),
+        ],
+      ),
+      onTap: () => open(row),
+    );
+  }
 
   Future<void> start() async {
     final initial = await widget.archive.draft();
@@ -139,7 +281,10 @@ class _HoldingsState extends State<Holdings> {
         builder: (_) => HoldingWizard(widget.archive, draft: initial),
       ),
     );
-    if (mounted) setState(() {});
+    if (mounted)
+      setState(() {
+        index = widget.archive.propertyIndex();
+      });
   }
 
   Future<void> open(Json asset) async {
@@ -147,7 +292,10 @@ class _HoldingsState extends State<Holdings> {
       context,
       MaterialPageRoute(builder: (_) => HoldingDetail(widget.archive, asset)),
     );
-    if (mounted) setState(() {});
+    if (mounted)
+      setState(() {
+        index = widget.archive.propertyIndex();
+      });
   }
 }
 
@@ -166,25 +314,133 @@ class HoldingDetail extends StatefulWidget {
 }
 
 class HoldingDetailState extends State<HoldingDetail> {
+  late final property = Json.of(widget.asset);
+  String get assetId => property['id'] as String;
+  String get kind => property['kind'] as String? ?? 'fabbricato';
+
+  void saved() {
+    setState(() {});
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Modifiche salvate.')));
+  }
+
+  String useLabel(Json row) {
+    if (row['right_type'] == 'bare') return 'Nuda proprietà';
+    if (kind == 'terreno') return 'Terreno agricolo';
+    if (kind == 'area') return 'Area edificabile';
+    return usages[row['usage']] ?? 'Uso da chiarire';
+  }
+
+  Widget titleCard(Json t) => ListTile(
+    title: Text('${t['first']} ${t['last']} · ${Share.of(t).label}'),
+    subtitle: Text(
+      [
+        '${rights[t['right_type']]} · ${startLabel(t)} → ${displayDate(t['valid_to'] == null ? null : offsetCivil(t['valid_to'] as String, -1), empty: 'in corso')}',
+        if (t['right_type'] != 'bare') useLabel(t),
+      ].join('\n'),
+    ),
+    trailing: const Icon(Icons.edit_outlined),
+    onTap: () => edit(t),
+  );
+
+  List<Widget> titleCards(List<Json> rows) {
+    final groups = <String, List<Json>>{};
+    final unlinked = <Json>[];
+    for (final row in rows) {
+      final group = row['complement_group'];
+      if (group is String) {
+        (groups[group] ??= []).add(row);
+      } else {
+        unlinked.add(row);
+      }
+    }
+    final bare = unlinked.where((t) => t['right_type'] == 'bare').toList();
+    final usufruct = unlinked
+        .where((t) => t['right_type'] == 'usufruct')
+        .toList();
+    if (bare.length == 1 &&
+        usufruct.length == 1 &&
+        Share.of(bare.single).compareTo(Share.of(usufruct.single)) == 0 &&
+        overlaps(bare.single, usufruct.single)) {
+      final pair = [bare.single, usufruct.single];
+      unlinked.removeWhere(pair.contains);
+      groups['possible'] = pair;
+    }
+    return [
+      for (final row in unlinked) titleCard(row),
+      for (final group in groups.entries)
+        ExpansionTile(
+          initiallyExpanded: true,
+          title: Text(
+            group.key == 'possible'
+                ? 'Possibili diritti complementari'
+                : 'Diritti sulla stessa quota',
+          ),
+          children: [
+            for (final role in ['bare', 'usufruct'])
+              for (final row in group.value.where(
+                (t) => t['right_type'] == role,
+              ))
+                titleCard(row),
+            if (group.key != 'possible' &&
+                group.value.where((t) => t['valid_to'] == null).length == 2 &&
+                group.value.any(
+                  (t) => t['right_type'] == 'bare' && t['valid_to'] == null,
+                ) &&
+                group.value.any(
+                  (t) => t['right_type'] == 'usufruct' && t['valid_to'] == null,
+                ))
+              TextButton(
+                onPressed: () => consolidate(group.key),
+                child: const Text('Estinzione dell’usufrutto'),
+              ),
+          ],
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Immobile')),
+    appBar: AppBar(
+      title: const Text('Immobile'),
+      actions: [
+        PopupMenuButton<String>(
+          tooltip: 'Operazioni sull’immobile',
+          onSelected: propertyAction,
+          itemBuilder: (_) => [
+            const PopupMenuItem(
+              value: 'name',
+              child: Text('Cambia nome da ricordare'),
+            ),
+            const PopupMenuItem(
+              value: 'history',
+              child: Text('Nuova variazione storica'),
+            ),
+            PopupMenuItem(
+              value: 'archive',
+              child: Text(
+                property['archived'] == 1
+                    ? 'Riattiva immobile'
+                    : 'Archivia immobile',
+              ),
+            ),
+            const PopupMenuItem(
+              value: 'remove',
+              child: Text('Rimuovi inserimento accidentale'),
+            ),
+          ],
+        ),
+      ],
+    ),
     body: PageBody(
-      title: widget.asset['label'] as String,
-      caption: 'Persone, quote e periodi di possesso.',
-      action: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          FilledButton(
-            onPressed: change,
-            child: const Text('Registra variazione'),
-          ),
-          OutlinedButton(
-            onPressed: () => edit(),
-            child: const Text('Aggiungi periodo o titolare'),
-          ),
-        ],
+      title: property['label'] as String,
+      caption: property['archived'] == 1
+          ? 'Archiviato · incluso nei calcoli secondo i periodi di possesso.'
+          : 'Persone, quote e periodi di possesso.',
+      action: FilledButton(
+        onPressed: () => edit(),
+        child: const Text('Aggiungi titolare o periodo'),
       ),
       child: Column(
         children: [
@@ -194,22 +450,7 @@ class HoldingDetailState extends State<HoldingDetail> {
               if (snapshot.hasError)
                 return const Text('Impossibile leggere i periodi.');
               if (!snapshot.hasData) return const LinearProgressIndicator();
-              return Panel(
-                children: [
-                  for (final t in snapshot.data!)
-                    ListTile(
-                      title: Text(
-                        '${t['first']} ${t['last']} · ${t['numerator']}/${t['denominator']}',
-                      ),
-                      subtitle: Text(
-                        '${rights[t['right_type']]} · ${t['valid_from']} → ${t['valid_to'] ?? 'in corso'}'
-                        '\n${usages[t['usage']] ?? 'Uso da chiarire'}',
-                      ),
-                      trailing: const Icon(Icons.edit_outlined),
-                      onTap: () => edit(t),
-                    ),
-                ],
-              );
+              return Panel(children: [...titleCards(snapshot.data!)]);
             },
           ),
           const SizedBox(height: 12),
@@ -226,9 +467,17 @@ class HoldingDetailState extends State<HoldingDetail> {
                 for (final row in snapshot.data ?? <Json>[])
                   ListTile(
                     title: Text(
-                      '${row['category']} · ${euro(row['income_cents'] as int)}',
+                      '${kind == 'terreno'
+                          ? (jsonDecode(row['extra'] as String)['quality'] ?? 'Terreno agricolo')
+                          : kind == 'area'
+                          ? 'Area edificabile'
+                          : row['category']} · ${euro(row['income_cents'] as int)}',
                     ),
-                    subtitle: Text('Dal ${row['valid_from']}'),
+                    subtitle: Text(
+                      row['valid_from'] == '1900-01-01'
+                          ? 'Decorrenza non precisata'
+                          : 'Dal ${displayDate(row['valid_from'] as String?)}',
+                    ),
                     trailing: const Icon(Icons.edit_outlined),
                     onTap: () => changeState(row),
                   ),
@@ -252,135 +501,126 @@ class HoldingDetailState extends State<HoldingDetail> {
     if (saved == true && mounted) setState(() {});
   }
 
-  Future<void> changeState(Json prior) async {
-    var category = prior['category'] as String;
-    var raw = ((prior['income_cents'] as int) / 100).toString();
-    var date = prior['valid_from'] as String;
-    var event = 'unknown';
-    var busy = false;
-    await showDialog<void>(
+  Future<void> consolidate(String group) async {
+    final date = await askDate(
+      context,
+      'Data di effetto dell’estinzione',
+      null,
+    );
+    if (date == null || !mounted) return;
+    final confirmation = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text('Cosa riporta la visura?'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  input(
-                    'Categoria catastale',
-                    value: category,
-                    set: (v) => category = v.trim().toUpperCase(),
-                  ),
-                  const SizedBox(height: 12),
-                  input(
-                    'Rendita in euro',
-                    value: raw,
-                    number: true,
-                    set: (v) => raw = v,
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: event,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Motivo della variazione',
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'unknown',
-                        child: Text('Da verificare'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'annual',
-                        child: Text('Revisione ordinaria della rendita'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'works',
-                        child: Text('Ultimazione o primo utilizzo dopo lavori'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'correction',
-                        child: Text('Rettifica con decorrenza documentata'),
-                      ),
-                    ],
-                    onChanged: (v) => setDialog(() => event = v!),
-                  ),
-                  ListTile(
-                    title: const Text('Valida da'),
-                    subtitle: Text(date),
-                    onTap: () async {
-                      final start = DateTime.parse(
-                        prior['valid_from'] as String,
-                      );
-                      final end = prior['valid_to'] == null
-                          ? DateTime(2100)
-                          : DateTime.parse(
-                              offsetCivil(prior['valid_to'] as String, -1),
-                            );
-                      final chosen = await showDatePicker(
-                        context: context,
-                        initialDate: DateTime.parse(date),
-                        firstDate: start,
-                        lastDate: end,
-                      );
-                      if (chosen != null && context.mounted)
-                        setDialog(() => date = civil(chosen));
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context),
-              child: const Text('Annulla'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      final cents = decimal(raw);
-                      if (cents == null ||
-                          cents <= 0 ||
-                          !RegExp(r'^[A-F]/\d{1,2}$').hasMatch(category)) {
-                        await showProblem(
-                          context,
-                          StateError('Controlla categoria e rendita.'),
-                        );
-                        return;
-                      }
-                      setDialog(() => busy = true);
-                      try {
-                        await widget.archive.changeCadastral(
-                          prior,
-                          category,
-                          cents,
-                          date,
-                          event: event,
-                        );
-                        if (context.mounted) Navigator.pop(context);
-                      } catch (e) {
-                        if (context.mounted) {
-                          await showProblem(context, e);
-                          if (context.mounted) setDialog(() => busy = false);
-                        }
-                      }
-                    },
-              child: const Text('Salva visura'),
-            ),
-          ],
+      builder: (context) => AlertDialog(
+        title: const Text('Consolidare la piena proprietà?'),
+        content: Text(
+          'Conferma dagli atti che l’usufrutto si estingue dal ${displayDate(date)} e che il nudo proprietario ottiene la piena proprietà sulla stessa quota.',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Conferma estinzione'),
+          ),
+        ],
       ),
     );
-    if (mounted) setState(() {});
+    if (confirmation != true) return;
+    try {
+      await widget.archive.consolidateUsufruct(property, group, date);
+      if (mounted) saved();
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    }
+  }
+
+  Future<void> propertyAction(String action) async {
+    if (action == 'history') {
+      await change();
+      return;
+    }
+    try {
+      if (action == 'name') {
+        var label = property['label'] as String;
+        final name = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Nome da ricordare'),
+            content: input(
+              'Nome',
+              value: label,
+              set: (value) => label = value.trim(),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, label),
+                child: const Text('Salva nome'),
+              ),
+            ],
+          ),
+        );
+        if (name == null || name.isEmpty) return;
+        await widget.archive.labelProperty(assetId, name);
+        property['label'] = name;
+      } else {
+        final archived = property['archived'] == 1;
+        final remove = action == 'remove';
+        final confirm = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(
+              remove
+                  ? 'Rimuovere l’inserimento?'
+                  : archived
+                  ? 'Riattivare l’immobile?'
+                  : 'Archiviare l’immobile?',
+            ),
+            content: Text(
+              remove
+                  ? 'L’immobile può essere rimosso se non ha riferimenti storici.'
+                  : 'Questo cambia la posizione nell’elenco. I calcoli continuano a considerare i periodi di possesso registrati.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Annulla'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Conferma'),
+              ),
+            ],
+          ),
+        );
+        if (confirm != true) return;
+        if (remove) {
+          await widget.archive.removeAccidentalProperty(assetId);
+          if (mounted) Navigator.pop(context);
+          return;
+        }
+        await widget.archive.archiveProperty(assetId, !archived);
+        property['archived'] = archived ? 0 : 1;
+      }
+      if (mounted) saved();
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    }
+  }
+
+  Future<void> changeState(Json prior) async {
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CadastralEditor(widget.archive, prior, kind),
+      ),
+    );
+    if (result == true && mounted) saved();
   }
 
   Future<void> edit([Json? previous]) async {
-    await Navigator.push<bool>(
+    final result = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => HoldingWizard(
@@ -390,7 +630,7 @@ class HoldingDetailState extends State<HoldingDetail> {
         ),
       ),
     );
-    if (mounted) setState(() {});
+    if (result == true && mounted) saved();
   }
 }
 
@@ -402,12 +642,16 @@ class HoldingWizard extends StatefulWidget {
     this.previous,
     this.draft,
     this.entryStep,
+    this.taxYear,
+    this.eventQuestion = false,
   });
   final Archive archive;
   final Json? asset;
   final Json? previous;
   final Json? draft;
   final int? entryStep;
+  final int? taxYear;
+  final bool eventQuestion;
   @override
   State<HoldingWizard> createState() => _HoldingWizardState();
 }
@@ -417,7 +661,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
     ...?widget.asset,
     ...?widget.draft?['asset'] as Json?,
   };
-  late final Json title = {
+  late Json title = {
     'right_type': 'ownership',
     'numerator': 1,
     'denominator': 1,
@@ -436,7 +680,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
   String? amount;
   String? numerator;
   String? denominator;
-  bool percentage = false;
+  late bool percentage = Share.of(title).percentage != null;
   String? sharePercent;
   late final Future<List<Json>> homes = widget.archive.properties();
   String get kind => asset['kind'] as String? ?? 'fabbricato';
@@ -444,6 +688,27 @@ class _HoldingWizardState extends State<HoldingWizard> {
   bool get mainLuxury =>
       title['usage'] == 'main_home' &&
       ['A/1', 'A/8', 'A/9'].contains(asset['category']);
+
+  late final queued = (widget.draft?['titles'] as List? ?? [])
+      .cast<Json>()
+      .map(Json.of)
+      .toList();
+  late final reuse = Map<String, String>.of(
+    (widget.draft?['reuse'] as Map? ?? {}).cast<String, String>(),
+  );
+  late int? editIndex = widget.draft?['edit_index'] as int?;
+  late Future<List<Json>> existing = widget.asset?['id'] == null
+      ? Future.value([])
+      : widget.archive.titles(widget.asset!['id'] as String);
+  int get referenceYear =>
+      widget.taxYear ?? (DateTime.now().year >= 2026 ? 2026 : 2025);
+
+  List<Json> get entries {
+    if (editIndex case final int index) {
+      return [...queued.take(index), title, ...queued.skip(index + 1)];
+    }
+    return [...queued, title];
+  }
 
   static const labels = [
     'In quale Comune si trova?',
@@ -478,13 +743,13 @@ class _HoldingWizardState extends State<HoldingWizard> {
         children: [
           if (step > (widget.asset == null ? 0 : 2))
             OutlinedButton(
-              onPressed: busy ? null : () => setState(() => step--),
+              onPressed: busy ? null : back,
               child: const Text('Indietro'),
             ),
           if (step != 0 || asset['comune'] != null)
             FilledButton(
               onPressed: busy ? null : advance,
-              child: Text(step == 5 ? 'Salva immobile e periodo' : 'Continua'),
+              child: Text(step == 5 ? 'Salva immobile e titolari' : 'Continua'),
             ),
         ],
       ),
@@ -540,17 +805,13 @@ class _HoldingWizardState extends State<HoldingWizard> {
       ],
       const SizedBox(height: 12),
       input(
-        switch (kind) {
-          'terreno' => 'Reddito dominicale in euro',
-          'area' => 'Valore venale in euro',
-          _ => 'Rendita catastale in euro',
-        },
+        valuationLabel(kind),
         key: ValueKey(kind),
         value:
             amount ??
             (asset['income_cents'] == null
                 ? null
-                : ((asset['income_cents'] as int) / 100).toString()),
+                : amountText(asset['income_cents'] as int)),
         number: true,
         required: true,
         set: (v) => amount = v,
@@ -565,16 +826,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
         onChanged: (v) => setState(() => advanced = v),
       ),
       if (advanced) ...[
-        for (final key in ['sheet', 'parcel', 'unit'])
-          input(
-            const {
-              'sheet': 'Foglio',
-              'parcel': 'Particella',
-              'unit': 'Subalterno',
-            }[key]!,
-            value: asset[key] as String?,
-            set: (v) => asset[key] = v.trim(),
-          ),
+        ...cadastralFields(kind, asset),
         const SizedBox(height: 8),
         dateTile(
           'Visura valida da',
@@ -584,35 +836,15 @@ class _HoldingWizardState extends State<HoldingWizard> {
       ],
     ],
     2 => [
-      FutureBuilder(
-        future: people,
-        builder: (context, snapshot) {
-          if (snapshot.hasError)
-            return const Text('Impossibile leggere le persone.');
-          if (!snapshot.hasData) return const LinearProgressIndicator();
-          return Column(
-            children: [
-              if (snapshot.data!.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: title['persona'] as String?,
-                  decoration: const InputDecoration(labelText: 'Persona'),
-                  items: [
-                    for (final p in snapshot.data!)
-                      DropdownMenuItem(
-                        value: p['id'] as String,
-                        child: Text('${p['first']} ${p['last']}'),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => title['persona'] = v),
-                ),
-              TextButton.icon(
-                onPressed: addPerson,
-                icon: const Icon(Icons.person_add_outlined),
-                label: const Text('Aggiungi una persona'),
-              ),
-            ],
-          );
-        },
+      OutlinedButton.icon(
+        onPressed: selectPerson,
+        icon: const Icon(Icons.person_search_outlined),
+        label: Text(
+          title['person_label'] as String? ??
+              (title['first'] == null
+                  ? 'Scegli una persona'
+                  : personName(title)),
+        ),
       ),
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(
@@ -625,40 +857,32 @@ class _HoldingWizardState extends State<HoldingWizard> {
           for (final entry in rights.entries)
             DropdownMenuItem(value: entry.key, child: Text(entry.value)),
         ],
-        onChanged: (v) => setState(() => title['right_type'] = v),
+        onChanged: (v) => setState(() {
+          if (v != title['right_type']) {
+            title.remove('complement_group');
+            title['right_type'] = v;
+          }
+        }),
       ),
     ],
     3 => [
-      if (widget.asset != null)
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Diritto separato su una quota distinta'),
-          secondary: info(
-            'Usa questa opzione soltanto se l’atto individua una quota diversa da quelle già registrate.',
-          ),
-          value: title['share_track'] != null,
-          onChanged: widget.previous == null
-              ? (v) => setState(() {
-                  if (v == true) {
-                    title['share_track'] = newId();
-                  } else {
-                    title.remove('share_track');
-                  }
-                })
-              : null,
+      TextButton(
+        onPressed: () => setState(() {
+          percentage = !percentage;
+          sharePercent = null;
+          numerator = null;
+          denominator = null;
+        }),
+        child: Text(
+          percentage ? 'Usa una frazione esatta' : 'Usa una percentuale',
         ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: percentage,
-        title: const Text('Inserisci la quota in percentuale'),
-        onChanged: (v) => setState(() => percentage = v),
       ),
       if (percentage)
         input(
           'Quota in percentuale',
           number: true,
           required: true,
-          value: sharePercent,
+          value: sharePercent ?? Share.of(title).percentage,
           set: (v) => sharePercent = v,
           help: 'Per metà scrivi 50. Per un terzo usa la frazione 1/3.',
         )
@@ -680,16 +904,58 @@ class _HoldingWizardState extends State<HoldingWizard> {
           set: (v) => denominator = v,
         ),
       ],
-      dateTile(
-        'Primo giorno di possesso',
-        title['valid_from'] as String?,
-        (v) => title['valid_from'] = v,
+      if (title['start_unspecified'] != true)
+        dateTile(
+          'Primo giorno di possesso',
+          title['valid_from'] as String?,
+          (v) => title['valid_from'] = v,
+        ),
+      CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Non ricordo la data di inizio'),
+        value: title['start_unspecified'] == true,
+        onChanged: (v) => setState(() {
+          if (v == true) {
+            title['start_unspecified'] = true;
+            title['valid_from'] = '1900-01-01';
+            title.remove('known_from');
+            title.remove('transfer_in');
+          } else {
+            title.remove('start_unspecified');
+            title.remove('valid_from');
+            title.remove('known_from');
+          }
+        }),
       ),
-      if (title['valid_from'] != null)
+      if (title['start_unspecified'] == true && title['right_type'] != 'bare')
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Acquisito con un trasferimento'),
+          title: Text('Avevi già questo diritto il 01/01/$referenceYear?'),
+          value:
+              ((title['known_from'] as String?) ?? '9999-12-31').compareTo(
+                '$referenceYear-01-01',
+              ) <=
+              0,
+          onChanged: (v) => setState(() {
+            if (v == true) {
+              title['known_from'] = '$referenceYear-01-01';
+            } else {
+              title.remove('known_from');
+            }
+          }),
+        ),
+      if (widget.eventQuestion &&
+          title['valid_from'] != null &&
+          title['start_unspecified'] != true)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Quel giorno hai acquisito il diritto da un’altra persona?',
+          ),
           value: title['transfer_in'] == true,
+          secondary: info(
+            'A parità di giorni il mese del trasferimento spetta a chi acquisisce il diritto.',
+          ),
           onChanged: (v) => setState(() => title['transfer_in'] = v == true),
         ),
       dateTile(
@@ -700,12 +966,15 @@ class _HoldingWizardState extends State<HoldingWizard> {
         (v) => title['valid_to'] = offsetCivil(v, 1),
       ),
       if (title['valid_to'] != null) ...[
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Ceduto con un trasferimento'),
-          value: title['transfer_out'] == true,
-          onChanged: (v) => setState(() => title['transfer_out'] = v == true),
-        ),
+        if (widget.eventQuestion)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Il diritto è passato a un’altra persona dal giorno seguente?',
+            ),
+            value: title['transfer_out'] == true,
+            onChanged: (v) => setState(() => title['transfer_out'] = v == true),
+          ),
         TextButton(
           onPressed: () => setState(() {
             title['valid_to'] = null;
@@ -728,11 +997,13 @@ class _HoldingWizardState extends State<HoldingWizard> {
             ),
             items: [
               for (final e in usages.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
+                DropdownMenuItem(value: e.key, child: Text(usageChoice(e.key))),
             ],
             onChanged: (v) => setState(() {
               title['usage'] = v;
               title['confirmed'] = 0;
+              title['usage_declared'] = v != null && v != 'other';
+              title.remove('occupants');
               title['facts'] = <String>[];
               title.remove('main_home');
               title.remove('included_appurtenances');
@@ -857,7 +1128,6 @@ class _HoldingWizardState extends State<HoldingWizard> {
                 title['facts'] = updated.toList()..sort();
                 if (key == 'local_special' && v != true)
                   title.remove('local_case');
-                title['confirmed'] = 0;
               }),
             ),
           if (facts.contains('local_special'))
@@ -869,33 +1139,13 @@ class _HoldingWizardState extends State<HoldingWizard> {
               help:
                   'Usa il nome breve della riga, ad esempio “immobile storico in centro”.',
             ),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: title['confirmed'] == 1,
-            title: Text(switch (title['usage']) {
-              'main_home' =>
-                'Ci vivo abitualmente e qui ho la residenza anagrafica.',
-              'appurtenance' =>
-                'È al servizio durevole dell’abitazione che ho selezionato.',
-              'agreed_rent' =>
-                'Contratto registrato a canone concordato e requisiti del Comune verificati.',
-              'free_rent' =>
-                'È locata con contratto a canone libero registrato.',
-              'loan' =>
-                'È concessa in comodato. Ho verificato il contratto e le condizioni applicabili.',
-              'rural' =>
-                'L’uso è strumentale all’agricoltura e la ruralità è documentata.',
-              _ =>
-                kind == 'fabbricato'
-                    ? 'È a disposizione, senza locazione o comodato.'
-                    : 'Confermo tipologia e valore fiscale per questo periodo.',
-            }),
-            subtitle: const Text(
-              'Ho verificato anche le condizioni comunali e segnalato quelle speciali.',
+          if (kind == 'fabbricato' &&
+              title['usage'] != 'available' &&
+              title['usage_declared'] != true &&
+              title['confirmed'] != 1)
+            Text(
+              'Seleziona di nuovo l’uso solo se la descrizione corrisponde alla situazione effettiva.',
             ),
-            onChanged: (v) =>
-                setState(() => title['confirmed'] = v == true ? 1 : 0),
-          ),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: title['changed'] == 1,
@@ -910,21 +1160,223 @@ class _HoldingWizardState extends State<HoldingWizard> {
       ],
     ],
     _ => [
-      Text(
-        '${asset['label']} · ${asset['comune_name'] ?? asset['comune']} · ${asset['category']}',
+      Text('${asset['label']} · ${asset['comune_name'] ?? asset['comune']}'),
+      FutureBuilder(
+        future: people,
+        builder: (context, snapshot) {
+          final persons = <String, Json>{
+            for (final p in snapshot.data ?? <Json>[]) p['id'] as String: p,
+          };
+          return Column(
+            children: [
+              for (final (index, row) in entries.indexed)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(personName(persons[row['persona']])),
+                  subtitle: Text(
+                    '${rights[row['right_type']]} · ${Share.of(row).label} · ${startLabel(row)}',
+                  ),
+                  onTap: () => editTitle(index),
+                  trailing:
+                      entries.length > 1 &&
+                          (widget.previous == null || index > 0)
+                      ? IconButton(
+                          tooltip: 'Rimuovi dalla bozza',
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: () => removeTitle(index),
+                        )
+                      : null,
+                ),
+            ],
+          );
+        },
       ),
-      Text(
-        '${rights[title['right_type']]} · ${title['numerator']}/${title['denominator']}',
+      FutureBuilder(
+        future: existing,
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) return const SizedBox.shrink();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: complementActions(snapshot.data!),
+          );
+        },
       ),
-      Text(
-        'Dal ${title['valid_from']} · ${usages[title['usage']] ?? 'Uso da chiarire'}',
+      TextButton.icon(
+        onPressed: () => addTitle(),
+        icon: const Icon(Icons.person_add_outlined),
+        label: const Text('Aggiungi un altro titolare'),
       ),
-      if (title['confirmed'] != 1)
-        const Text(
-          'Potrai salvare il periodo e completare i dati prima del calcolo.',
-        ),
     ],
   };
+
+  List<Widget> complementActions(List<Json> recorded) {
+    final available = entries;
+    final seen = <String>{};
+    return [
+      for (final row in available)
+        if (complementOf(row['right_type'] as String?) != null &&
+            seen.add(
+              '${row['complement_group'] ?? row.hashCode}:${row['right_type']}',
+            ))
+          ...complementFor(row, available, recorded),
+    ];
+  }
+
+  List<Widget> complementFor(Json row, List<Json> draft, List<Json> recorded) {
+    final right = complementOf(row['right_type'] as String?)!;
+    final group = row['complement_group'] as String?;
+    final compatible = recorded
+        .where(
+          (t) =>
+              t['id'] != widget.previous?['id'] &&
+              t['right_type'] == right &&
+              overlaps(t, row),
+        )
+        .toList();
+    String? linkOf(Json t) =>
+        reuse[t['id']] ?? t['complement_group'] as String?;
+    final pool = [
+      ...draft,
+      ...recorded.where((t) => t['id'] != widget.previous?['id']),
+    ];
+    final own = group == null
+        ? [row]
+        : pool
+              .where(
+                (t) =>
+                    t['right_type'] == row['right_type'] && linkOf(t) == group,
+              )
+              .toList();
+    final linked = group == null
+        ? <Json>[]
+        : pool
+              .where((t) => t['right_type'] == right && linkOf(t) == group)
+              .toList();
+    final dates =
+        {...own, ...linked}
+            .expand((t) => [t['valid_from'], t['valid_to']])
+            .whereType<String>()
+            .toSet()
+            .toList()
+          ..sort();
+    Share total(List<Json> rows, String day) => rows
+        .where((t) => activeOn(t, day))
+        .fold(Share.zero, (sum, t) => sum + Share.of(t));
+    (Share, String, String?)? gap;
+    for (final (index, day) in dates.indexed) {
+      final difference = total(own, day) - total(linked, day);
+      if (difference.compareTo(Share.zero) > 0) {
+        gap = (
+          difference,
+          day,
+          index + 1 < dates.length ? dates[index + 1] : null,
+        );
+        break;
+      }
+    }
+    final possible = compatible
+        .where((t) => group == null || linkOf(t) == null || linkOf(t) == group)
+        .toList();
+    return [
+      if (gap != null) ...[
+        Text(
+          '${rights[right]} da censire dal ${displayDate(gap.$2)} · ${gap.$1.label}',
+        ),
+        TextButton.icon(
+          onPressed: () => addTitle(anchor: row, missing: gap),
+          icon: const Icon(Icons.person_add_alt_1_outlined),
+          label: Text(
+            right == 'bare'
+                ? 'Aggiungi nudo proprietario'
+                : 'Aggiungi usufruttuario',
+          ),
+        ),
+      ],
+      for (final other in possible)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            '${other['first']} ${other['last']} · ${rights[right]} ${Share.of(other).label}',
+          ),
+          subtitle: Text(
+            '${startLabel(other)} · ${displayDate(other['valid_to'] as String?, empty: 'in corso')}',
+          ),
+          trailing: linkOf(other) != null && linkOf(other) == group
+              ? const Icon(Icons.link)
+              : TextButton(
+                  onPressed: () => setState(() {
+                    final id = row['complement_group'] ??=
+                        linkOf(other) ?? newId();
+                    reuse[other['id'] as String] = id as String;
+                  }),
+                  child: const Text('Collega'),
+                ),
+        ),
+    ];
+  }
+
+  void addTitle({Json? anchor, (Share, String, String?)? missing}) {
+    final current = entries;
+    String? link;
+    if (anchor != null)
+      link = (anchor['complement_group'] ??= newId()) as String;
+    setState(() {
+      queued
+        ..clear()
+        ..addAll(current);
+      editIndex = null;
+      final share = missing?.$1 ?? Share.one;
+      title = {
+        'right_type':
+            complementOf(anchor?['right_type'] as String?) ?? 'ownership',
+        'numerator': share.n.toInt(),
+        'denominator': share.d.toInt(),
+        'confirmed': 0,
+        'changed': 0,
+        if (link != null) 'complement_group': link,
+        if (missing != null) ...{
+          'valid_from': missing.$2,
+          'valid_to': missing.$3,
+        },
+        if (anchor?['start_unspecified'] == true && missing?.$2 == '1900-01-01')
+          'start_unspecified': true,
+      };
+      resetShare();
+      step = 2;
+    });
+  }
+
+  void editTitle(int index) {
+    final current = entries;
+    setState(() {
+      queued
+        ..clear()
+        ..addAll(current);
+      editIndex = index;
+      title = {...queued[index]};
+      resetShare();
+      step = 2;
+    });
+  }
+
+  void removeTitle(int index) => setState(() {
+    final remaining = entries..removeAt(index);
+    title = remaining.removeLast();
+    queued
+      ..clear()
+      ..addAll(remaining);
+    editIndex = null;
+    resetShare();
+  });
+
+  void resetShare() {
+    numerator = denominator = sharePercent = null;
+    percentage = Share.of(title).percentage != null;
+  }
+
+  void back() => setState(() {
+    step -= step == 5 && title['right_type'] == 'bare' ? 2 : 1;
+  });
 
   Widget dateTile(String label, String? value, ValueChanged<String> set) =>
       ListTile(
@@ -932,16 +1384,14 @@ class _HoldingWizardState extends State<HoldingWizard> {
         leading: const Icon(Icons.event_outlined),
         title: Text(label),
         subtitle: Text(
-          value ?? (label.startsWith('Ultimo') ? 'In corso' : 'Scegli la data'),
+          displayDate(
+            value,
+            empty: label.startsWith('Ultimo') ? 'In corso' : 'Scegli la data',
+          ),
         ),
         onTap: () async {
-          final date = await showDatePicker(
-            context: context,
-            initialDate: DateTime.tryParse(value ?? '') ?? DateTime.now(),
-            firstDate: DateTime(1900),
-            lastDate: DateTime(2100),
-          );
-          if (date != null && mounted) setState(() => set(civil(date)));
+          final selected = await askDate(context, label, value);
+          if (selected != null && mounted) setState(() => set(selected));
         },
       );
 
@@ -954,21 +1404,23 @@ class _HoldingWizardState extends State<HoldingWizard> {
       });
   }
 
-  Future<void> addPerson() async {
-    await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => PersonEditor(widget.archive)),
-    );
-    if (mounted) {
-      final refreshed = widget.archive.people();
-      setState(() {
-        people = refreshed;
-      });
-    }
+  Future<void> selectPerson() async {
+    final selected = await choosePerson(context, widget.archive);
+    if (selected == null || !mounted) return;
+    setState(() {
+      title['persona'] = selected['id'];
+      title['person_label'] = personName(selected);
+      people = widget.archive.people();
+    });
   }
 
   Future<void> saveDraft() async {
     if (amount != null) asset['income_cents'] = decimal(amount!);
+    if (percentageUnits(sharePercent ?? '') case final int units) {
+      final ratio = Share(BigInt.from(units), BigInt.from(100000000));
+      title['numerator'] = ratio.n.toInt();
+      title['denominator'] = ratio.d.toInt();
+    }
     if (numerator != null)
       title['numerator'] = int.tryParse(numerator!) ?? title['numerator'];
     if (denominator != null)
@@ -977,6 +1429,9 @@ class _HoldingWizardState extends State<HoldingWizard> {
       await widget.archive.saveDraft({
         'asset': asset,
         'title': title,
+        'titles': queued,
+        'edit_index': editIndex,
+        'reuse': reuse,
         'step': step,
       });
       if (mounted) Navigator.pop(context);
@@ -1000,6 +1455,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
                 ).hasMatch(asset['category'] as String? ?? ''))) {
           throw StateError('Controlla categoria e valore fiscale.');
         }
+        validateCadastralExtras(asset);
         asset['income_cents'] = cents;
         if (kind != 'fabbricato') {
           asset['category'] = '';
@@ -1012,7 +1468,10 @@ class _HoldingWizardState extends State<HoldingWizard> {
         if (title['valid_from'] == null)
           throw StateError('Indica il primo giorno di possesso.');
         final n = percentage
-            ? decimal(sharePercent ?? '', precision: 6) ?? 0
+            ? percentageUnits(
+                    sharePercent ?? Share.of(title).percentage ?? '',
+                  ) ??
+                  0
             : int.tryParse(numerator ?? title['numerator'].toString()) ?? 0;
         final d = percentage
             ? 100000000
@@ -1026,23 +1485,33 @@ class _HoldingWizardState extends State<HoldingWizard> {
         title['denominator'] = d ~/ divisor;
         if (widget.asset == null) asset['valid_from'] ??= title['valid_from'];
       }
-      if (step == 4 &&
-          title['confirmed'] == 1 &&
-          mainLuxury &&
-          ((title['occupants'] as int? ?? 0) < 1)) {
+      if (step == 4 && mainLuxury && ((title['occupants'] as int? ?? 0) < 1)) {
         throw StateError(
           'Indica quanti soggetti passivi usano la casa come abitazione principale.',
         );
       }
       if (step < 5) {
-        setState(() => step++);
+        setState(
+          () => step += step == 3 && title['right_type'] == 'bare' ? 2 : 1,
+        );
         return;
       }
+      if (widget.asset == null &&
+          widget.draft?['asset']?['valid_from'] == null &&
+          !advanced &&
+          entries.any((row) => row['start_unspecified'] == true)) {
+        asset['valid_from'] = '1900-01-01';
+      }
       setState(() => busy = true);
-      await widget.archive.saveHolding(
+      await widget.archive.saveHoldings(
         asset,
-        title,
+        entries,
         replace: widget.previous?['id'] as String?,
+        reuse: {
+          for (final item in reuse.entries)
+            if (entries.any((row) => row['complement_group'] == item.value))
+              item.key: item.value,
+        },
       );
       if (widget.asset == null) await widget.archive.clearDraft();
       if (mounted) Navigator.pop(context, true);

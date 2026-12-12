@@ -4,6 +4,7 @@ La [specifica](docs/SPECIFICATION.md) definisce l'architettura e i requisiti. Il
 
 - Ispeziona stato Git, modifiche locali e chiamanti prima di intervenire. Parti da ricerche mirate ed estendi l'indagine quando serve. Preserva le modifiche altrui e riusa i contratti esistenti.
 - Completa una funzionalità verticale alla volta. Scegli la soluzione completa più semplice. Introduci dipendenze, astrazioni e automazione per esigenze attuali. Conserva compatibilità, invarianti e riproducibilità.
+- L’utente deve descrivere la propria situazione patrimoniale attraverso domande semplici. Il software deve dedurne autonomamente, ove possibile, le conseguenze giuridiche e fiscali. Chiedi solo informazioni indipendenti e usa spiegazioni contestuali.
 - Mantieni la fiscalità in Rust puro. Una regola richiede fonte puntuale, ambito, traccia e casi di confine. Un caso ignoto o non verificato impedisce l'emissione di F24 pagabili.
 - Proteggi dati e segreti. Usa dati sintetici per prove e segnalazioni. Mantieni sul dispositivo anagrafiche, PDF, backup e diagnostica. Per consultare il MEF usa solo codice catastale e anno.
 - Scegli le verifiche proporzionate al rischio. Controlla in particolare persistenza, migrazioni, arrotondamenti e confini tra componenti. Diagnostica gli errori prima di riprovare e dichiara le verifiche effettivamente eseguite.

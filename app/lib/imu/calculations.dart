@@ -5,8 +5,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../assets/holdings.dart';
 import '../native/engine.dart';
 import '../reports/documents.dart';
+import '../reports/f24.dart';
+import '../people/people.dart';
 import '../storage/db.dart';
 import 'presentation.dart';
+import '../people/picker.dart';
+import 'civil_input.dart';
 import 'mef.dart';
 import 'ravvedimento.dart';
 
@@ -34,6 +38,8 @@ const diagnostics = {
   'overlapping_periods': 'Più periodi si sovrappongono per lo stesso immobile.',
   'intra_month_change':
       'Nel mese cambiano quota, valore o condizioni. Serve una verifica della liquidazione del mese.',
+  'unknown_possession_start':
+      'Indica se il diritto era già in essere all’inizio dell’anno o specifica la data effettiva.',
   'unknown_basis':
       'Manca il dato catastale fiscalmente efficace per il periodo.',
   'missing_local_case':
@@ -77,6 +83,8 @@ class _CalculateState extends State<Calculate> {
   late int year = defaultYear(DateTime.now());
   late String phase = defaultPhase(DateTime.now());
   String? subject;
+  String? subjectLabel;
+  bool get groupSelected => subject?.startsWith("group:") == true;
   bool complete = false;
   bool paymentsConfirmed = false;
   bool busy = false;
@@ -97,33 +105,10 @@ class _CalculateState extends State<Calculate> {
     child: Panel(
       children: [
         if (step == 0) ...[
-          FutureBuilder(
-            future: people,
-            builder: (context, snapshot) {
-              if (snapshot.hasError)
-                return const Text('Impossibile leggere le persone.');
-              if (!snapshot.hasData) return const LinearProgressIndicator();
-              if (snapshot.data!.isEmpty)
-                return const Text('Aggiungi prima una persona in Persone.');
-              return DropdownButtonFormField<String>(
-                initialValue: subject,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Persona'),
-                items: [
-                  if (snapshot.data!.length > 1)
-                    const DropdownMenuItem(
-                      value: all,
-                      child: Text('Tutti i contribuenti'),
-                    ),
-                  for (final person in snapshot.data!)
-                    DropdownMenuItem(
-                      value: person['id'] as String,
-                      child: Text('${person['first']} ${person['last']}'),
-                    ),
-                ],
-                onChanged: (v) => setState(() => subject = v),
-              );
-            },
+          OutlinedButton.icon(
+            onPressed: chooseSubject,
+            label: Text(subjectLabel ?? 'Scegli una persona o un gruppo'),
+            icon: const Icon(Icons.person_search_outlined),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
@@ -153,7 +138,7 @@ class _CalculateState extends State<Calculate> {
             contentPadding: EdgeInsets.zero,
             value: complete,
             title: Text(
-              subject == all
+              subject == all || groupSelected
                   ? 'Confermo di aver incluso tutti gli immobili delle persone selezionate.'
                   : 'Confermo di aver incluso tutti gli immobili della persona.',
             ),
@@ -177,7 +162,7 @@ class _CalculateState extends State<Calculate> {
                           '${payment['name']} · ${euro(payment['cents'] as int)}',
                         ),
                         subtitle: Text(
-                          '${payment['date']} · ${payment['comune']} / ${payment['tributo']} · ${phaseLabel(payment['phase'] as String)}',
+                          '${displayDate(payment['date'] as String?)} · ${payment['comune']} / ${payment['tributo']} · ${phaseLabel(payment['phase'] as String)}',
                         ),
                       ),
                     if (snapshot.data!.isEmpty)
@@ -256,8 +241,23 @@ class _CalculateState extends State<Calculate> {
     ),
   );
 
+  Future<void> chooseSubject() async {
+    final person = await choosePerson(context, widget.archive, all: true);
+    if (person != null && mounted)
+      setState(() {
+        subject = person['id'] as String;
+        subjectLabel = person['label'] as String? ?? personName(person);
+      });
+  }
+
   Future<List<Json>> selectedPeople() async => (await people)
-      .where((p) => subject == all || p['id'] == subject)
+      .where(
+        (p) =>
+            subject == all ||
+            p['id'] == subject ||
+            (groupSelected &&
+                personGroups(p).any((g) => 'group:${g['id']}' == subject)),
+      )
       .toList();
 
   Future<List<Json>> paymentList() async => [
@@ -323,8 +323,11 @@ class _CalculateState extends State<Calculate> {
                 widget.archive,
                 asset: selected,
                 previous: period,
+                taxYear: year,
+                eventQuestion: code == 'transfer_tie',
                 entryStep: switch (code) {
                   'unsupported_right' => 2,
+                  'unknown_possession_start' => 3,
                   'intra_month_change' ||
                   'transfer_tie' ||
                   'disjoint_quota' ||
@@ -541,9 +544,7 @@ class _ManualRateState extends State<ManualRate> {
         year == requestedYear &&
         minimum.isEmpty) {
       setState(() {
-        minimum = ((recovered['minimum_cents'] as int) / 100).toStringAsFixed(
-          2,
-        );
+        minimum = amountText(recovered['minimum_cents'] as int);
         inclusive = recovered['inclusive'] == 1;
         if (recovered['defer_advance'] case final int value)
           deferAdvance = value == 1;
@@ -629,7 +630,7 @@ class _ManualRateState extends State<ManualRate> {
             ),
           ),
           if (officialRate case final int value)
-            Text('Aliquota ufficiale: ${(value / 1000).toStringAsFixed(3)}%')
+            Text('Aliquota ufficiale: ${percent(value)}%')
           else
             input(
               'Aliquota in percentuale',
@@ -842,26 +843,15 @@ class _ActualPaymentState extends State<ActualPayment> {
         children: [
           FutureBuilder(
             future: people,
-            builder: (context, snap) {
-              if (snap.hasError)
-                return const Text('Impossibile leggere le persone.');
-              if (!snap.hasData) return const LinearProgressIndicator();
-              if (snap.data!.isEmpty)
-                return const Text('Aggiungi prima una persona nell’archivio.');
-              return DropdownButtonFormField<String>(
-                initialValue: person,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Persona'),
-                items: [
-                  for (final p in snap.data!)
-                    DropdownMenuItem(
-                      value: p['id'] as String,
-                      child: Text('${p['first']} ${p['last']}'),
-                    ),
-                ],
-                onChanged: (v) => setState(() => person = v),
-              );
-            },
+            builder: (_, snap) => OutlinedButton.icon(
+              onPressed: busy ? null : pickPerson,
+              label: Text(
+                personName(
+                  snap.data?.where((p) => p['id'] == person).firstOrNull,
+                ),
+              ),
+              icon: const Icon(Icons.person_search_outlined),
+            ),
           ),
           const SizedBox(height: 12),
           OutlinedButton(
@@ -914,7 +904,12 @@ class _ActualPaymentState extends State<ActualPayment> {
           ListTile(
             leading: const Icon(Icons.event_outlined),
             title: const Text('Data effettiva'),
-            subtitle: Text(date == null ? 'Scegli la data' : civil(date!)),
+            subtitle: Text(
+              displayDate(
+                date == null ? null : civil(date!),
+                empty: 'Scegli la data',
+              ),
+            ),
             onTap: chooseDate,
           ),
           input(
@@ -954,20 +949,29 @@ class _ActualPaymentState extends State<ActualPayment> {
     ),
   );
 
+  Future<void> pickPerson() async {
+    final row = await choosePerson(
+      context,
+      widget.archive,
+      people: widget.people,
+    );
+    if (row != null && mounted) setState(() => person = row['id'] as String);
+  }
+
   Future<void> choose() async {
     final item = await chooseComune(context, widget.archive);
     if (item != null && mounted) setState(() => comune = item);
   }
 
   Future<void> chooseDate() async {
-    final now = DateTime.now();
-    final value = await showDatePicker(
-      context: context,
-      initialDate: date ?? now,
-      firstDate: DateTime(2020),
-      lastDate: now,
+    final value = await askDate(
+      context,
+      'Data effettiva',
+      date == null ? null : civil(date!),
+      first: DateTime(2020),
+      last: DateUtils.dateOnly(DateTime.now()),
     );
-    if (value != null && mounted) setState(() => date = value);
+    if (value != null && mounted) setState(() => date = DateTime.parse(value));
   }
 
   Future<void> save() async {
@@ -1106,7 +1110,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
     body: PageBody(
       title: euro(result['remaining_cents'] as int),
       caption:
-          'Residuo al ${result['as_of']} · ${phaseLabel(result['operation'] as String)} ${result['year']}',
+          'Residuo al ${displayDate(result['as_of'] as String?)} · ${phaseLabel(result['operation'] as String)} ${result['year']}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1193,7 +1197,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const Text(
-                  'Dati da riportare nella sezione IMU del tuo F24. Il PDF resta un’anteprima.',
+                  'Copia i dati nella sezione IMU o genera il modello ufficiale se l’anagrafica è completa.',
                 ),
                 for (final row in f24Rows)
                   Padding(
@@ -1202,13 +1206,21 @@ class _CalculationDetailState extends State<CalculationDetail> {
                   ),
                 const SizedBox(height: 8),
                 Text('Totale a debito ${euro(payable)}'),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: busy ? null : copyF24,
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Copia righi F24'),
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : copyF24,
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copia righi F24'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : officialDocument,
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('PDF F24 ufficiale'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1249,11 +1261,11 @@ class _CalculationDetailState extends State<CalculationDetail> {
                 children: [
                   for (final doc in snap.data!)
                     ListTile(
-                      title: Text(
-                        doc['kind'] == 'f24_preview'
-                            ? 'Anteprima F24'
-                            : 'Prospetto analitico',
-                      ),
+                      title: Text(switch (doc['kind']) {
+                        'f24_preview' => 'Anteprima F24',
+                        'f24_official' => 'F24 ufficiale',
+                        _ => 'Prospetto analitico',
+                      }),
                       subtitle: Text(doc['created'] as String),
                       trailing: const Icon(Icons.download_outlined),
                       onTap: () => exportPdf(doc['pdf'], doc['kind'] as String),
@@ -1400,6 +1412,66 @@ class _CalculationDetailState extends State<CalculationDetail> {
     }
   }
 
+  Future<void> officialDocument() async {
+    setState(() => busy = true);
+    try {
+      if (!await f24IsCurrent())
+        throw StateError('Ricalcola l’IMU con i dati e i versamenti correnti.');
+      var person = (await widget.archive.people()).singleWhere(
+        (p) => p['id'] == widget.calc['persona'],
+      );
+      Uint8List? bytes;
+      try {
+        bytes = await officialF24([(result, person)]);
+      } on StateError catch (problem) {
+        if (!mounted) return;
+        final amended = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Completa il modello F24'),
+            content: Text(problem.message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Chiudi'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Apri anagrafica'),
+              ),
+            ],
+          ),
+        );
+        if (amended != true || !mounted) return;
+        final updated = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PersonEditor(widget.archive, person: person),
+          ),
+        );
+        if (updated != true) return;
+        person = (await widget.archive.people()).singleWhere(
+          (p) => p['id'] == widget.calc['persona'],
+        );
+        bytes = await officialF24([(result, person)]);
+      }
+      if (!await f24IsCurrent())
+        throw StateError('Il calcolo è cambiato. Aggiorna il saldo.');
+      await widget.archive.saveDocument(
+        widget.calc['id'] as String,
+        'f24_official',
+        officialF24Version,
+        bytes,
+      );
+      await exportPdf(bytes, 'f24-${result['year']}-${result['operation']}');
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> document(bool preview) async {
     setState(() => busy = true);
     try {
@@ -1495,7 +1567,7 @@ class _PaymentState extends State<_Payment> {
             ),
             ListTile(
               title: const Text('Data effettiva'),
-              subtitle: Text(civil(date)),
+              subtitle: Text(displayDate(civil(date))),
               onTap: chooseDate,
             ),
           ],
@@ -1514,13 +1586,14 @@ class _PaymentState extends State<_Payment> {
     ],
   );
   Future<void> chooseDate() async {
-    final chosen = await showDatePicker(
-      context: context,
-      initialDate: date,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
+    final value = await askDate(
+      context,
+      'Data effettiva',
+      civil(date),
+      first: DateTime(2020),
+      last: DateUtils.dateOnly(DateTime.now()),
     );
-    if (chosen != null && mounted) setState(() => date = chosen);
+    if (value != null && mounted) setState(() => date = DateTime.parse(value));
   }
 
   Future<void> save() async {

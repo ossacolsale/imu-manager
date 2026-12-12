@@ -11,6 +11,8 @@ import 'package:uuid/uuid.dart';
 
 import '../native/engine.dart';
 import '../imu/mef.dart';
+import '../assets/shares.dart';
+import '../people/fiscal_code.dart';
 
 String newId() => const Uuid().v4();
 String stamp() => DateTime.now().toUtc().toIso8601String();
@@ -70,8 +72,8 @@ class _PrivateDb extends _Db {
   _PrivateDb(QueryExecutor executor)
     : super(
         executor,
-        [..._privateSchema, ..._privateUpgrade, ..._privateV3],
-        upgrades: [_privateUpgrade, _privateV3],
+        [..._privateSchema, ..._privateUpgrade, ..._privateV3, ..._privateV4],
+        upgrades: [_privateUpgrade, _privateV3, _privateV4],
       );
 }
 
@@ -137,6 +139,17 @@ const _privateV3 = [
       'interest_cents INTEGER NOT NULL CHECK(interest_cents >= 0))',
 ];
 
+const _privateV4 = [
+  "ALTER TABLE stato_catastale ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'",
+  'ALTER TABLE bene ADD COLUMN archived INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE persona ADD COLUMN details TEXT NOT NULL DEFAULT '{}'",
+  'CREATE TABLE gruppo (id TEXT PRIMARY KEY, label TEXT NOT NULL COLLATE NOCASE UNIQUE)',
+  'CREATE TABLE persona_gruppo (persona TEXT NOT NULL REFERENCES persona, '
+      'gruppo TEXT NOT NULL REFERENCES gruppo ON DELETE CASCADE, PRIMARY KEY(persona,gruppo))',
+];
+
+const cadastralExtras = ['quality', 'class', 'agrarian_cents', 'surface_m2'];
+
 const _publicSchema = [
   'CREATE TABLE release (id TEXT PRIMARY KEY, bundle TEXT NOT NULL)',
   'CREATE TABLE territorio (code TEXT NOT NULL, name TEXT NOT NULL, '
@@ -148,13 +161,21 @@ const _publicSchema = [
 class Archive {
   Archive._(this.root, this.location, this._private, this._public, this.bundle);
   final Directory root;
-  late final mef = MefRates(root);
+  late final mef = MefRates(location, legacy: root);
   final Directory location;
   final _Db _private;
   final _Db _public;
   final Json bundle;
 
-  static Future<Archive> open(Directory root) async {
+  static Future<Archive> open(
+    Directory root, {
+    bool existingOnly = false,
+  }) async {
+    if (existingOnly && !await root.exists()) {
+      throw StateError(
+        'La cartella dell’archivio configurato non è disponibile.',
+      );
+    }
     await root.create(recursive: true);
     final pointer = File(p.join(root.path, 'active'));
     final generation = await pointer.exists()
@@ -162,6 +183,16 @@ class Archive {
         : 'initial';
     if (!RegExp(r'^(initial|[0-9a-f-]{36})$').hasMatch(generation)) {
       throw StateError('Archivio locale non riconosciuto.');
+    }
+    final private = File(p.join(root.path, generation, 'private.sqlite'));
+    if (existingOnly || await private.exists()) {
+      if (!await private.exists())
+        throw StateError(
+          'Nella cartella selezionata non c’è un archivio IMU Manager.',
+        );
+      _validateDb(private, privateDb: true);
+    } else if (await pointer.exists()) {
+      throw StateError('Il database privato dell’archivio non è disponibile.');
     }
     return _openGeneration(root, generation);
   }
@@ -274,10 +305,45 @@ class Archive {
     await _public.close();
   }
 
-  Future<List<Json>> people() => _private.rows(
-    'SELECT * FROM persona WHERE tombstone=0 ORDER BY last,first,id',
-  );
-  Future<void> savePerson(Json values, {Json? previous}) async {
+  Future<List<Json>> people() async {
+    final rows = await _private.rows(
+      'SELECT * FROM persona WHERE tombstone=0 ORDER BY last,first,id',
+    );
+    final memberships = await _private.rows(
+      'SELECT pg.persona,g.id,g.label FROM persona_gruppo pg JOIN gruppo g ON g.id=pg.gruppo ORDER BY g.label',
+    );
+    final groups = <String, List<Json>>{};
+    for (final m in memberships) {
+      (groups[m['persona'] as String] ??= []).add({
+        'id': m['id'],
+        'label': m['label'],
+      });
+    }
+    for (final row in rows) {
+      row.addAll(jsonDecode(row.remove('details') as String) as Json);
+      row['groups'] = groups[row['id']] ?? <Json>[];
+    }
+    return rows;
+  }
+
+  Future<List<Json>> groups() =>
+      _private.rows('SELECT * FROM gruppo ORDER BY label');
+
+  Future<void> changeGroup(String? id, String? label) async {
+    if (label == null && id != null) {
+      await _private.customStatement('DELETE FROM gruppo WHERE id=?', [id]);
+    } else if (label != null && label.trim().isNotEmpty) {
+      await _private.customStatement(
+        'INSERT INTO gruppo VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label',
+        [id ?? newId(), label.trim()],
+      );
+    }
+  }
+
+  Future<void> savePerson(
+    Json values, {
+    Json? previous,
+  }) => _private.transaction(() async {
     final now = stamp();
     final id = previous?['id'] ?? newId();
     final data = {
@@ -285,6 +351,10 @@ class Archive {
       'cf': (values['cf'] as String?)?.trim().toUpperCase(),
     };
     if (data['cf'] == '') data['cf'] = null;
+    if (data['cf'] case final String cf) {
+      final issue = fiscalCodeProblem(cf, data);
+      if (issue != null) throw StateError(issue);
+    }
     final fields = [
       'first',
       'last',
@@ -317,23 +387,181 @@ class Archive {
       );
       if (changed != 1) throw StateError('Anagrafica modificata. Riaprila.');
     }
-  }
+    await _private.customStatement('UPDATE persona SET details=? WHERE id=?', [
+      jsonEncode({
+        for (final key in [
+          'birth_code',
+          'residence',
+          'residence_province',
+          'residence_address',
+          'post_code',
+          'same_domicile',
+        ])
+          if (data[key] != null) key: data[key],
+      }),
+      id,
+    ]);
+    if (data['group_ids'] case final List selection) {
+      await _private.customStatement(
+        'DELETE FROM persona_gruppo WHERE persona=?',
+        [id],
+      );
+      for (final group in selection.toSet()) {
+        await _private.customStatement(
+          'INSERT INTO persona_gruppo VALUES (?,?)',
+          [id, group],
+        );
+      }
+    }
+  });
 
-  Future<List<Json>> comuni(String query) => _public.rows(
-    '''SELECT * FROM territorio WHERE (instr(name,?)>0 OR code=?) AND valid_to='9999-12-31'
+  Future<List<Json>> comuni(String query, {String? at}) => _public.rows(
+    '''SELECT * FROM territorio WHERE (instr(name,?)>0 OR code=?) AND
+       ((?='' AND valid_to='9999-12-31') OR (valid_from<=? AND valid_to>=?))
        ORDER BY CASE WHEN code=upper(?) THEN 0 WHEN name=upper(?) THEN 1 ELSE 2 END,name LIMIT 30''',
-    List.filled(4, query.toUpperCase()),
+    [
+      query.toUpperCase(),
+      query.toUpperCase(),
+      at ?? '',
+      at ?? '',
+      at ?? '',
+      query,
+      query,
+    ],
   );
 
   Future<List<Json>> properties() => _private.rows('''
     SELECT b.*,s.id AS state_id,s.comune,s.category,s.income_cents,s.valid_from,s.valid_to,
-      s.sheet,s.parcel,s.unit
+      s.sheet,s.parcel,s.unit,s.extra
     FROM bene b JOIN stato_catastale s ON s.bene=b.id
     WHERE b.tombstone=0 AND s.tombstone=0 AND s.superseded IS NULL
       AND s.valid_from=(SELECT max(x.valid_from) FROM stato_catastale x
         WHERE x.bene=b.id AND x.superseded IS NULL AND x.tombstone=0)
     ORDER BY b.label,s.valid_from
   ''');
+
+  Future<List<Json>> propertyIndex() async {
+    final items = await properties();
+    final identities = {for (final p in await people()) p['id'] as String: p};
+    final rights = await _private.rows(
+      'SELECT t.bene,t.persona,t.right_type,t.numerator,t.denominator,t.valid_from,t.valid_to,f.details '
+      'FROM titolo t JOIN fatto_imu f ON t.id=f.titolo WHERE t.superseded IS NULL AND t.tombstone=0',
+    );
+    final index = <String, List<Json>>{};
+    for (final row in rights) {
+      row.addAll(jsonDecode(row.remove('details') as String) as Json);
+      (index[row['bene'] as String] ??= []).add(row);
+    }
+    final cities = {
+      for (final t in await _public.rows(
+        "SELECT code,name FROM territorio WHERE valid_to='9999-12-31'",
+      ))
+        t['code']: t['name'],
+    };
+    final year = DateTime.now().year >= 2026 ? 2026 : 2025;
+    final start = '$year-01-01';
+    final finish = '${year + 1}-01-01';
+    final status = <String, String>{};
+    final candidates = (await history()).where(
+      (h) => h['year'] == year && h['phase'] != 'acconto',
+    );
+    final inspected = <String>{};
+    for (final saved in candidates) {
+      final person = saved['persona'] as String;
+      if (!inspected.add(person)) continue;
+      try {
+        final recorded = jsonDecode(saved['result'] as String) as Json;
+        final snapshot = jsonDecode(saved['request'] as String) as Json;
+        final input = snapshot['input'] as Json;
+        final date = DateTime.parse(recorded['as_of'] as String);
+        final request = await assemble(
+          person,
+          year,
+          saved['phase'] as String,
+          true,
+          date,
+          paymentsConfirmed: input['payments_confirmed'] == true,
+        );
+        final current = await engine('calculate', request);
+        if (current['status'] != 'ok' ||
+            current['core'] != recorded['core'] ||
+            current['input_digest'] != recorded['input_digest'])
+          continue;
+        final trace = (current['trace'] as List).cast<Json>();
+        final assets = trace.map((item) => item['asset']).toSet();
+        final rows = (current['rows'] as List).cast<Json>();
+        if (assets.length == 1 &&
+            rows.any((r) => ((r['annual_cents'] as int?) ?? 0) > 0)) {
+          status['${assets.single}:$person'] = 'due';
+        }
+        for (final asset in assets) {
+          if (trace
+              .where((t) => t['asset'] == asset)
+              .every((t) => t['exempt'] == true)) {
+            status['$asset:$person'] = 'exempt';
+          }
+        }
+      } catch (_) {
+        // Le vecchie istantanee rimangono consultabili nello storico.
+      }
+    }
+    String? taxStatus(String id) {
+      final rows = (index[id] ?? <Json>[])
+          .where(
+            (t) =>
+                t['right_type'] != 'bare' &&
+                (t['valid_from'] as String).compareTo(finish) < 0 &&
+                ((t['valid_to'] as String? ?? finish).compareTo(start) > 0),
+          )
+          .toList();
+      final people = rows.map((r) => r['persona']).toSet();
+      if (people.any((p) => status['$id:$p'] == 'due')) return 'due';
+      if (people.isEmpty || people.any((p) => status['$id:$p'] != 'exempt'))
+        return null;
+      final dates = {
+        start,
+        for (final row in rows) ...[
+          row['valid_from'] as String,
+          if (row['valid_to'] != null) row['valid_to'] as String,
+        ],
+      };
+      final complete = dates
+          .where((d) => d.compareTo(start) >= 0 && d.compareTo(finish) < 0)
+          .every(
+            (d) =>
+                rows
+                    .where(
+                      (row) =>
+                          activeOn(row, d) &&
+                          (row['start_unspecified'] != true ||
+                              (row['known_from'] as String? ?? finish)
+                                      .compareTo(d) <=
+                                  0),
+                    )
+                    .fold(Share.zero, (total, row) => total + Share.of(row))
+                    .compareTo(Share.one) ==
+                0,
+          );
+      return complete ? 'exempt' : null;
+    }
+
+    return [
+      for (final row in items)
+        {
+          ...row,
+          'comune_name': cities[row['comune']],
+          'imu_status': taxStatus(row['id'] as String),
+          'rights': index[row['id']] ?? <Json>[],
+          'owners': [
+            for (final id
+                in (index[row['id']] ?? <Json>[])
+                    .map((t) => t['persona'])
+                    .toSet())
+              if (identities[id] case final Json person) person,
+          ],
+        },
+    ];
+  }
 
   Future<List<Json>> cadastralHistory(String asset) => _private.rows(
     'SELECT * FROM stato_catastale WHERE bene=? AND superseded IS NULL AND tombstone=0 ORDER BY valid_from DESC',
@@ -346,8 +574,11 @@ class Archive {
     int income,
     String annotation, {
     String event = 'unknown',
+    Json? values,
   }) async {
-    final from = event == 'annual'
+    final from = event == 'edit'
+        ? prior['valid_from'] as String
+        : event == 'annual'
         ? '${int.parse(annotation.substring(0, 4)) + 1}-01-01'
         : annotation;
     final start = prior['valid_from'] as String;
@@ -371,24 +602,31 @@ class Archive {
         int cents,
         String kind,
         String? evidence,
+        Json? details,
       ) => _private.customStatement(
-        'INSERT INTO stato_catastale (id,bene,comune,category,income_cents,sheet,parcel,unit,valid_from,valid_to,created,updated,valuation_event,annotation_date) '
-        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO stato_catastale (id,bene,comune,category,income_cents,sheet,parcel,unit,valid_from,valid_to,created,updated,valuation_event,annotation_date,extra) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [
           newId(),
           prior['bene'],
           prior['comune'],
           cat,
           cents,
-          prior['sheet'],
-          prior['parcel'],
-          prior['unit'],
+          details == null ? prior['sheet'] : details['sheet'],
+          details == null ? prior['parcel'] : details['parcel'],
+          details == null ? prior['unit'] : details['unit'],
           begin,
           finish,
           now,
           now,
           kind,
           evidence,
+          details == null
+              ? prior['extra'] ?? '{}'
+              : jsonEncode({
+                  for (final field in cadastralExtras)
+                    if (details[field] != null) field: details[field],
+                }),
         ],
       );
       if (from != start)
@@ -399,8 +637,17 @@ class Archive {
           prior['income_cents'] as int,
           prior['valuation_event'] as String,
           prior['annotation_date'] as String?,
+          null,
         );
-      await add(from, end, category, income, event, annotation);
+      await add(
+        from,
+        end,
+        category,
+        income,
+        event == 'edit' ? prior['valuation_event'] as String : event,
+        event == 'edit' ? prior['annotation_date'] as String? : annotation,
+        values,
+      );
     });
   }
 
@@ -565,7 +812,169 @@ class Archive {
     }
   });
 
-  Future<void> saveHolding(Json asset, Json title, {String? replace}) async {
+  Future<void> consolidateUsufruct(
+    Json asset,
+    String group,
+    String date,
+  ) => _private.transaction(() async {
+    final periods = (await titles(asset['id'] as String))
+        .where((t) => t['complement_group'] == group && activeOn(t, date))
+        .toList();
+    final bare = periods.where((t) => t['right_type'] == 'bare').toList();
+    final use = periods.where((t) => t['right_type'] == 'usufruct').toList();
+    if (bare.length != 1 ||
+        use.length != 1 ||
+        Share.of(bare.single).compareTo(Share.of(use.single)) != 0 ||
+        periods.any(
+          (t) =>
+              t['valid_to'] != null ||
+              (t['valid_from'] as String).compareTo(date) >= 0 ||
+              (t['start_unspecified'] == true &&
+                  ((t['known_from'] as String?)?.compareTo(date) ?? 1) > 0),
+        )) {
+      throw StateError(
+        'Verifica che i due diritti siano in corso sulla stessa quota alla data scelta.',
+      );
+    }
+    final owner = bare.single;
+    final effects = {'legal_event': 'usufruct_expiry', 'legal_date': date};
+    for (final prior in [bare.single, use.single]) {
+      await saveHolding(asset, {
+        ...prior,
+        ...effects,
+        'valid_to': date,
+        'transfer_out': false,
+      }, replace: prior['id'] as String);
+    }
+    await saveHolding(asset, {
+      ...effects,
+      'persona': owner['persona'],
+      'right_type': 'ownership',
+      'numerator': owner['numerator'],
+      'denominator': owner['denominator'],
+      'valid_from': date,
+      'confirmed': 0,
+      'changed': 0,
+      'share_track': newId(),
+    });
+  });
+
+  Future<void> saveHoldings(
+    Json asset,
+    List<Json> entries, {
+    String? replace,
+    Map<String, String> reuse = const {},
+  }) => _private.transaction(() async {
+    if (entries.isEmpty) throw StateError('Aggiungi almeno un titolare.');
+    var item = asset;
+    for (final (index, incoming) in entries.indexed) {
+      final title = {...incoming};
+      final existing = item['id'] == null
+          ? <Json>[]
+          : await titles(item['id'] as String);
+      if (title['share_track'] == null &&
+          existing.any(
+            (other) =>
+                other['id'] != replace &&
+                other['persona'] == title['persona'] &&
+                other['share_track'] == null &&
+                overlaps(other, title) &&
+                (other['right_type'] != title['right_type'] ||
+                    (title['complement_group'] != null &&
+                        other['complement_group'] != null &&
+                        other['complement_group'] !=
+                            title['complement_group'])),
+          )) {
+        title['share_track'] = newId();
+      }
+      final id = await saveHolding(
+        item,
+        title,
+        replace: index == 0 ? replace : null,
+      );
+      item = {...item, 'id': id};
+    }
+    for (final (id, group) in reuse.entries.map((e) => (e.key, e.value))) {
+      final existing = (await titles(
+        item['id'] as String,
+      )).where((t) => t['id'] == id).firstOrNull;
+      if (existing == null ||
+          (existing['complement_group'] != null &&
+              existing['complement_group'] != group)) {
+        throw StateError('Un diritto collegato è cambiato. Riapri la scheda.');
+      }
+      await _private.customStatement(
+        "UPDATE fatto_imu SET details=json_set(details,'\$.complement_group',?), "
+        "updated=?,revision=revision+1 WHERE titolo=?",
+        [group, stamp(), id],
+      );
+    }
+    if ((await titles(item['id'] as String)).any(
+      (t) =>
+          t['complement_group'] != null &&
+          complementOf(t['right_type'] as String?) == null,
+    )) {
+      throw StateError('Il collegamento ammette nuda proprietà e usufrutto.');
+    }
+  });
+
+  Future<void> labelProperty(
+    String id,
+    String label,
+  ) => _private.customStatement(
+    'UPDATE bene SET label=?,updated=?,revision=revision+1 WHERE id=? AND tombstone=0',
+    [label, stamp(), id],
+  );
+
+  Future<void> archiveProperty(
+    String id,
+    bool archived,
+  ) => _private.customStatement(
+    'UPDATE bene SET archived=?,updated=?,revision=revision+1 WHERE id=? AND tombstone=0',
+    [archived ? 1 : 0, stamp(), id],
+  );
+
+  Future<void> removeAccidentalProperty(
+    String id,
+  ) => _private.transaction(() async {
+    final history = await _private.rows(
+      "SELECT id FROM calcolo WHERE EXISTS (SELECT 1 FROM json_each(calcolo.request,'\$.assets') "
+      "WHERE json_extract(value,'\$.id')=?) OR EXISTS "
+      "(SELECT 1 FROM json_each(calcolo.request,'\$.input.assets') WHERE json_extract(value,'\$.id')=?) "
+      "UNION ALL SELECT titolo FROM fatto_imu WHERE main_home=? LIMIT 1",
+      [id, id, id],
+    );
+    final cadastral = await _private.rows(
+      'SELECT id FROM stato_catastale WHERE bene=? AND superseded IS NOT NULL',
+      [id],
+    );
+    final pastTitles = await _private.rows(
+      'SELECT id FROM titolo WHERE bene=? AND superseded IS NOT NULL',
+      [id],
+    );
+    final payments = await _private.rows(
+      'SELECT r.id FROM riga_versamento r JOIN versamento v ON v.id=r.versamento '
+      'JOIN titolo t ON t.persona=v.persona JOIN stato_catastale s ON s.bene=t.bene '
+      'WHERE t.bene=? AND r.comune=s.comune LIMIT 1',
+      [id],
+    );
+    if ([
+      history,
+      cadastral,
+      pastTitles,
+      payments,
+    ].any((rows) => rows.isNotEmpty)) {
+      throw StateError(
+        'L’immobile ha riferimenti storici. Puoi archiviarlo dalla scheda.',
+      );
+    }
+    await _private.customStatement(
+      'UPDATE bene SET tombstone=1,updated=?,revision=revision+1 WHERE id=?',
+      [stamp(), id],
+    );
+  });
+
+  Future<String> saveHolding(Json asset, Json title, {String? replace}) async {
     final now = stamp();
     final id = asset['id'] as String? ?? newId();
     final from = title['valid_from'] as String;
@@ -581,8 +990,8 @@ class Archive {
         await _private.customStatement(
           '''
           INSERT INTO stato_catastale
-            (id,bene,comune,category,income_cents,sheet,parcel,unit,valid_from,created,updated,valuation_event)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,'initial')
+            (id,bene,comune,category,income_cents,sheet,parcel,unit,valid_from,created,updated,valuation_event,extra)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,'initial',?)
         ''',
           [
             newId(),
@@ -596,6 +1005,10 @@ class Archive {
             asset['valid_from'],
             now,
             now,
+            jsonEncode({
+              for (final field in cadastralExtras)
+                if (asset[field] != null) field: asset[field],
+            }),
           ],
         );
       }
@@ -680,6 +1093,10 @@ class Archive {
               'legal_event',
               'legal_date',
               'share_track',
+              'complement_group',
+              'start_unspecified',
+              'known_from',
+              'usage_declared',
             ])
               if (title[field] != null) field: title[field],
           }),
@@ -687,6 +1104,7 @@ class Archive {
         ],
       );
     });
+    return id;
   }
 
   Future<void> saveManual({
@@ -856,7 +1274,6 @@ class Archive {
             'right',
             'numerator',
             'denominator',
-            'usage',
           ])
             k: t[k],
           'from': begin,
@@ -870,7 +1287,17 @@ class Archive {
               (state['valuation_event'] == 'unknown' &&
                   rows.length > 1 &&
                   (state['valid_from'] as String).compareTo(start) > 0),
-          'circumstances_confirmed': t['confirmed'] == 1,
+          'usage': t['kind'] == 'fabbricato' ? t['usage'] : 'available',
+          'circumstances_confirmed':
+              t['kind'] != 'fabbricato' ||
+              t['right'] == 'bare' ||
+              t['usage'] == 'available' ||
+              t['confirmed'] == 1 ||
+              facts['usage_declared'] == true,
+          if (t['right'] != 'bare' &&
+              facts['start_unspecified'] == true &&
+              ((facts['known_from'] as String?)?.compareTo(from) ?? 1) > 0)
+            'possession_start_uncertain': true,
           if (facts['share_track'] != null) 'share_track': facts['share_track'],
           'changed': t['changed'] == 1,
           'facts': declaredFacts,
@@ -1308,6 +1735,43 @@ class Archive {
     );
   });
 
+  static void _validateDb(File target, {required bool privateDb}) {
+    final db = sqlite.sqlite3.open(target.path, mode: sqlite.OpenMode.readOnly);
+    try {
+      db.execute('PRAGMA trusted_schema = OFF');
+      final version = db.select('PRAGMA user_version').single.values.single;
+      if (db.select('PRAGMA integrity_check').single.values.single != 'ok' ||
+          db.select('PRAGMA foreign_key_check').isNotEmpty ||
+          (privateDb ? ![1, 2, 3, 4].contains(version) : version != 1)) {
+        throw StateError('Archivio SQLite non compatibile o danneggiato.');
+      }
+      if (privateDb) {
+        const query =
+            "SELECT name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
+        final reference = sqlite.sqlite3.openInMemory();
+        try {
+          for (final ddl in [
+            ..._privateSchema,
+            if (version is int && version >= 2) ..._privateUpgrade,
+            if (version is int && version >= 3) ..._privateV3,
+            if (version == 4) ..._privateV4,
+          ])
+            reference.execute(ddl);
+          String structure(sqlite.Database connection) => jsonEncode(
+            connection.select(query).map((r) => [r['name'], r['sql']]).toList(),
+          );
+          if (structure(db) != structure(reference)) {
+            throw StateError('Struttura dell’archivio non riconosciuta.');
+          }
+        } finally {
+          reference.close();
+        }
+      }
+    } finally {
+      db.close();
+    }
+  }
+
   Future<Uint8List> backup() async {
     final temp = File(p.join(location.path, 'backup-${newId()}.stage'));
     try {
@@ -1318,10 +1782,13 @@ class Archive {
           p.join(location.path, 'public.sqlite'),
         ).readAsBytes(),
       };
+      await for (final entry in mef.files()) {
+        sources['mef-v1/${p.basename(entry.path)}'] = await entry.readAsBytes();
+      }
       return Uint8List.fromList(
         utf8.encode(
           jsonEncode({
-            'format': 1,
+            'format': 2,
             'files': sources.map(
               (key, bytes) => MapEntry(key, {
                 'sha256': checksum(bytes),
@@ -1340,7 +1807,7 @@ class Archive {
     if (bytes.length > 100 * 1024 * 1024)
       throw StateError('Backup troppo grande.');
     final backup = jsonDecode(utf8.decode(bytes)) as Json;
-    if (backup['format'] != 1)
+    if (![1, 2].contains(backup['format']))
       throw StateError('Versione del backup non supportata.');
     final name = newId();
     final staging = await Directory(p.join(root.path, name)).create();
@@ -1354,50 +1821,38 @@ class Archive {
         final target = await File(
           p.join(staging.path, file),
         ).writeAsBytes(data, flush: true);
-        final db = sqlite.sqlite3.open(
-          target.path,
-          mode: sqlite.OpenMode.readOnly,
-        );
-        try {
-          db.execute('PRAGMA trusted_schema = OFF');
-          final version = db.select('PRAGMA user_version').single.values.single;
-          if (db.select('PRAGMA integrity_check').single.values.single !=
-                  'ok' ||
-              db.select('PRAGMA foreign_key_check').isNotEmpty ||
-              (file == 'private.sqlite'
-                  ? ![1, 2, 3].contains(version)
-                  : version != 1)) {
-            throw StateError('Archivio SQLite non compatibile o danneggiato.');
+        _validateDb(target, privateDb: file == 'private.sqlite');
+      }
+      if (backup['format'] == 2) {
+        final cache = Directory(p.join(staging.path, 'mef-v1'));
+        final files = backup['files'] as Json;
+        for (final entry in files.entries) {
+          if (['public.sqlite', 'private.sqlite'].contains(entry.key)) continue;
+          final path = entry.key.split('/');
+          if (path.length != 2 ||
+              path.first != 'mef-v1' ||
+              !MefRates.cacheName(path.last)) {
+            throw StateError(
+              'Il backup contiene un percorso non riconosciuto.',
+            );
           }
-          if (file == 'private.sqlite') {
-            const query =
-                "SELECT name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
-            final reference = sqlite.sqlite3.openInMemory();
-            try {
-              for (final ddl in [
-                ..._privateSchema,
-                if (version is int && version >= 2) ..._privateUpgrade,
-                if (version == 3) ..._privateV3,
-              ])
-                reference.execute(ddl);
-              String structure(sqlite.Database connection) => jsonEncode(
-                connection
-                    .select(query)
-                    .map((r) => [r['name'], r['sql']])
-                    .toList(),
-              );
-              if (structure(db) != structure(reference)) {
-                throw StateError('Struttura dell’archivio non riconosciuta.');
-              }
-            } finally {
-              reference.close();
-            }
+          final item = entry.value as Json;
+          final data = base64Decode(item['base64'] as String);
+          if (checksum(data) != item['sha256'])
+            throw StateError('Cache MEF del backup danneggiata.');
+          final document = jsonDecode(utf8.decode(data)) as Json;
+          if ('${document['year']}-${document['comune']}.json' != path.last) {
+            throw StateError(
+              'La cache MEF non corrisponde al Comune e all’anno dichiarati.',
+            );
           }
-        } finally {
-          db.close();
+          await cache.create();
+          await File(
+            p.join(cache.path, path.last),
+          ).writeAsBytes(data, flush: true);
         }
       }
-      // I calcoli portano il loro bundle. Attivare il catalogo fidato dell'app.
+      // Gli snapshot conservano i pacchetti storici. Attiva il catalogo fidato già installato.
       await File(
         p.join(location.path, 'public.sqlite'),
       ).copy(p.join(staging.path, 'public.sqlite'));

@@ -40,8 +40,29 @@ const _baseRates = {
 };
 
 class MefRates {
-  MefRates(Directory root) : directory = Directory(p.join(root.path, 'mef-v1'));
+  MefRates(Directory root, {Directory? legacy})
+    : directory = Directory(p.join(root.path, 'mef-v1')),
+      legacyDirectory = legacy == null
+          ? null
+          : Directory(p.join(legacy.path, 'mef-v1'));
   final Directory directory;
+  final Directory? legacyDirectory;
+  static bool cacheName(String filename) =>
+      RegExp(r'^202[56]-[A-Z][0-9]{3}\.json$').hasMatch(filename);
+
+  Stream<File> files() async* {
+    final names = <String>{};
+    for (final folder in [
+      directory,
+      if (legacyDirectory != null) legacyDirectory!,
+    ]) {
+      if (!await folder.exists()) continue;
+      await for (final entry in folder.list(followLinks: false)) {
+        final name = p.basename(entry.path);
+        if (entry is File && cacheName(name) && names.add(name)) yield entry;
+      }
+    }
+  }
 
   File _file(int year, String code) =>
       File(p.join(directory.path, '$year-$code.json'));
@@ -52,7 +73,10 @@ class MefRates {
 
   Future<Json?> cached(int year, String code) async {
     if (!_valid(year, code)) return null;
-    final file = _file(year, code);
+    var file = _file(year, code);
+    if (!await file.exists() && legacyDirectory != null) {
+      file = File(p.join(legacyDirectory!.path, '$year-$code.json'));
+    }
     try {
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is! Json ||
