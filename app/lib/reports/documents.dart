@@ -116,10 +116,23 @@ String _percent(int value) {
 
 Future<Uint8List> f24Preview(Json result, Json person) async {
   if (result['status'] != 'ok') throw StateError('Serve un calcolo completo.');
+  final fiscal = result['payment_candidate'] == true;
   final rows = (result['rows'] as List)
       .cast<Json>()
-      .where((r) => (r['remaining_cents'] as int) > 0)
+      .where(
+        (r) => fiscal
+            ? r['payment_line'] == true
+            : (r['remaining_cents'] as int) > 0,
+      )
+      .map(
+        (r) => fiscal && r['payment_cents'] != null
+            ? {...r, 'remaining_cents': r['payment_cents']}
+            : r,
+      )
       .toList();
+  final expected = fiscal
+      ? (result['payment_total_cents'] ?? result['remaining_cents']) as int
+      : result['remaining_cents'] as int;
   if (rows.isEmpty ||
       rows.length > 10 ||
       rows.any(
@@ -128,7 +141,7 @@ Future<Uint8List> f24Preview(Json result, Json person) async {
             (r['remaining_cents'] as int) > 999999999,
       ) ||
       rows.fold<int>(0, (sum, r) => sum + (r['remaining_cents'] as int)) !=
-          result['remaining_cents']) {
+          expected) {
     throw StateError('Le righe non rientrano nel modello F24.');
   }
   final template = await rootBundle.load('assets/f24-semplificato.png');
@@ -200,7 +213,7 @@ Future<Uint8List> f24Preview(Json result, Json person) async {
         field(472, y, 15, (amount % 100).toString().padLeft(2, '0')),
       ]);
     }
-    final total = result['remaining_cents'] as int;
+    final total = expected;
     widgets.addAll([
       field(
         487,

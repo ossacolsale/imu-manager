@@ -15,6 +15,32 @@ pub extern "C" fn imu_abi_version() -> u32 {
 /// The caller supplies readable input and writable output for the whole call.
 #[no_mangle]
 pub unsafe extern "C" fn imu_call_v1(input: *const u8, len: usize, out: *mut ImuBuffer) -> i32 {
+    call(input, len, out, imu_core::call)
+}
+
+/// # Safety
+/// The caller supplies readable PDF input and writable output for the whole call.
+#[no_mangle]
+pub unsafe extern "C" fn imu_pdf_text_v1(input: *const u8, len: usize, out: *mut ImuBuffer) -> i32 {
+    call(input, len, out, |input| {
+        let result = (|| {
+            let doc = lopdf::Document::load_mem(input).ok()?;
+            let pages: Vec<_> = doc.get_pages().into_keys().collect();
+            if pages.is_empty() || pages.len() > 200 {
+                return None;
+            }
+            doc.extract_text_with_limit(&pages, 8 * 1024 * 1024).ok()
+        })();
+        serde_json::to_vec(&serde_json::json!({"text": result})).unwrap()
+    })
+}
+
+unsafe fn call(
+    input: *const u8,
+    len: usize,
+    out: *mut ImuBuffer,
+    run: impl FnOnce(&[u8]) -> Vec<u8> + std::panic::UnwindSafe,
+) -> i32 {
     if out.is_null() {
         return 1;
     }
@@ -25,7 +51,7 @@ pub unsafe extern "C" fn imu_call_v1(input: *const u8, len: usize, out: *mut Imu
     if input.is_null() || len == 0 || len > 128 * 1024 * 1024 {
         return 1;
     }
-    let Ok(bytes) = catch_unwind(|| imu_core::call(slice::from_raw_parts(input, len))) else {
+    let Ok(bytes) = catch_unwind(|| run(slice::from_raw_parts(input, len))) else {
         return 2;
     };
     let mut buffer = bytes.into_boxed_slice();

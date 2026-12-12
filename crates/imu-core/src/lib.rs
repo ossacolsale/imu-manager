@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+mod ravvedimento;
 mod rules;
 use rules::{
-    rate_issue, sort_and_check_rates, Bundle, Effect, Fact, Kind, Minimum, Rate, Rates, Scenario,
-    Use,
+    merge_minimum, rate_issue, sort_and_check_rates, Bundle, Effect, Fact, Kind, Minimum, Rate,
+    Rates, Scenario, Use,
 };
 
 type Result<T> = std::result::Result<T, Value>;
@@ -54,6 +55,8 @@ struct Asset {
     transfer_out: bool,
     #[serde(default)]
     period_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    share_track: Option<String>,
     #[serde(default)]
     unknown_basis: bool,
     id: String,
@@ -79,6 +82,8 @@ struct Payment {
     phase: Operation,
     date: NaiveDate,
     cents: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    principal_confirmed: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -115,6 +120,10 @@ struct Envelope {
 enum Message {
     ValidateBundle(Bundle),
     Calculate(Request),
+    Ravvedimento {
+        bundle: Bundle,
+        input: ravvedimento::Input,
+    },
 }
 
 pub fn call(bytes: &[u8]) -> Vec<u8> {
@@ -124,6 +133,12 @@ pub fn call(bytes: &[u8]) -> Vec<u8> {
                 .validate()
                 .map(|_| json!({"status":"ok","digest": digest(&bundle)})),
             Message::Calculate(request) => calculate(request),
+            Message::Ravvedimento { mut bundle, input } => bundle.validate().and_then(|_| {
+                let schedule = bundle
+                    .ravvedimento
+                    .ok_or_else(|| blocked("unsupported_year", "year", None))?;
+                ravvedimento::calculate(schedule, input)
+            }),
         },
         _ => Err(invalid("protocol")),
     };
@@ -201,12 +216,34 @@ fn share(a: &Asset) -> Rational {
 }
 
 fn months(req: &Request) -> Result<Vec<Month<'_>>> {
-    let mut months = Vec::new();
-    let mut groups = BTreeMap::<&str, Vec<&Asset>>::new();
+    let mut months = BTreeMap::<(&str, u32), Month<'_>>::new();
+    let mut groups = BTreeMap::<(&str, Option<&str>), Vec<&Asset>>::new();
+    let mut quotas = BTreeMap::<(&str, NaiveDate), Rational>::new();
     for a in &req.assets {
-        groups.entry(&a.id).or_default().push(a);
+        groups
+            .entry((&a.id, a.share_track.as_deref()))
+            .or_default()
+            .push(a);
+        if taxable_right(a) {
+            *quotas.entry((&a.id, a.from)).or_default() += share(a);
+            if let Some(end) = a.until {
+                *quotas.entry((&a.id, end)).or_default() -= share(a);
+            }
+        }
     }
-    for (id, parts) in groups {
+    let mut previous = "";
+    let mut active_quota = ratio(0, 1);
+    for ((id, _), change) in quotas {
+        if id != previous {
+            active_quota = ratio(0, 1);
+            previous = id;
+        }
+        active_quota += change;
+        if active_quota > ratio(1, 1) {
+            return Err(blocked("overlapping_periods", "period", Some(id)));
+        }
+    }
+    for ((id, _), parts) in groups {
         if parts
             .windows(2)
             .any(|p| p[0].until.is_none_or(|end| end > p[1].from))
@@ -241,72 +278,82 @@ fn months(req: &Request) -> Result<Vec<Month<'_>>> {
                 .copied()
                 .filter(|a| taxable_right(a))
                 .collect();
-            let held: i64 = active
-                .iter()
-                .map(|a| (end.min(a.until.unwrap_or(end)) - start.max(a.from)).num_days())
-                .sum();
             let length = (end - start).num_days();
-            if held == 0 || 2 * held < length {
-                continue;
-            }
-            let first = active[0];
-            let last = active[active.len() - 1];
-            if 2 * held == length {
-                let contiguous = active.windows(2).all(|p| p[0].until == Some(p[1].from));
-                if contiguous
-                    && first.from > start
-                    && last.until.is_none_or(|d| d >= end)
-                    && first.transfer_in
-                {
-                    // In parità l'intero mese spetta all'acquirente.
-                } else if contiguous
-                    && first.from <= start
-                    && last.until.is_some_and(|d| d < end)
-                    && last.transfer_out
-                {
-                    continue;
-                } else {
-                    return Err(blocked("transfer_tie", "period", Some(id)));
+            let levels: BTreeSet<_> = active.iter().map(|a| share(a)).collect();
+            let mut lower = ratio(0, 1);
+            let mut effective = ratio(0, 1);
+            let mut representative = None;
+            let mut changed = false;
+            for upper in levels {
+                // A step changes only the portion above the common share.
+                let band: Vec<_> = active
+                    .iter()
+                    .copied()
+                    .filter(|a| share(a) >= upper)
+                    .collect();
+                let first = band[0];
+                let last = band[band.len() - 1];
+                let held: i64 = band
+                    .iter()
+                    .map(|a| (end.min(a.until.unwrap_or(end)) - start.max(a.from)).num_days())
+                    .sum();
+                let width = &upper - &lower;
+                lower = upper;
+                if !band.windows(2).all(|p| p[0].until == Some(p[1].from)) {
+                    return Err(blocked("disjoint_quota", "period", Some(id)));
                 }
-            }
-            if active.iter().any(|a| !same_terms(first, a)) {
-                return Err(blocked("intra_month_change", "period", Some(id)));
-            }
-            let mut effective = share(first);
-            if active.iter().any(|a| share(a) != effective) {
-                let plain_transfer = active.len() == 2
-                    && held == length
-                    && first.until == Some(last.from)
-                    && first.right == last.right
-                    && (last.transfer_in || first.transfer_out);
-                if !plain_transfer {
+                if 2 * held < length {
+                    continue;
+                }
+                if 2 * held == length {
+                    if first.from > start
+                        && last.until.is_none_or(|d| d >= end)
+                        && first.transfer_in
+                    {
+                        // The buyer holds the transfer day and wins a tie.
+                    } else if first.from <= start
+                        && last.until.is_some_and(|d| d < end)
+                        && last.transfer_out
+                    {
+                        continue;
+                    } else {
+                        return Err(blocked("transfer_tie", "period", Some(id)));
+                    }
+                }
+                let basis = *representative.get_or_insert(first);
+                if band.iter().any(|a| !same_terms(basis, a)) {
                     return Err(blocked("intra_month_change", "period", Some(id)));
                 }
-                let after = share(last);
-                let days_after = (end - last.from).num_days();
-                if (after > effective && last.transfer_in)
-                    || (after < effective && first.transfer_out)
-                {
-                    if 2 * days_after >= length {
-                        effective = after;
+                changed |= band.iter().any(|a| a.changed);
+                effective += width;
+            }
+            if let Some(first) = representative {
+                if let Some((old, _, sum, was_changed)) = months.get_mut(&(id, month)) {
+                    if !same_terms(old, first) {
+                        return Err(blocked("intra_month_change", "period", Some(id)));
                     }
+                    *sum += effective;
+                    if *sum > ratio(1, 1) {
+                        return Err(blocked("overlapping_periods", "period", Some(id)));
+                    }
+                    *was_changed |= changed;
                 } else {
-                    return Err(blocked("transfer_tie", "period", Some(id)));
+                    months.insert((id, month), (first, month, effective, changed));
                 }
             }
-            months.push((first, month, effective, active.iter().any(|a| a.changed)));
         }
     }
-    Ok(months)
+    Ok(months.into_values().collect())
 }
 
 fn set_minimum(minima: &mut BTreeMap<String, Minimum>, code: &str, min: Minimum) -> Result<()> {
-    if minima
-        .insert(code.into(), min)
-        .is_some_and(|old| old != min)
-    {
-        return Err(blocked("minimum_conflict", "rate", None));
-    }
+    let minimum = match minima.get(code) {
+        Some(old) => {
+            merge_minimum(*old, min).ok_or_else(|| blocked("minimum_conflict", "rate", None))?
+        }
+        None => min,
+    };
+    minima.insert(code.into(), minimum);
     Ok(())
 }
 
@@ -502,7 +549,6 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
 struct Evaluation<'a> {
     annual: Ledger<'a>,
     advance: Ledger<'a>,
-    prior_year_basis: Ledger<'a>,
     current_minima: BTreeMap<String, Minimum>,
     prior_minima: BTreeMap<String, Minimum>,
     missing_prior: BTreeSet<&'a str>,
@@ -569,15 +615,13 @@ fn evaluate<'a>(
     let mut out = Evaluation {
         annual: BTreeMap::new(),
         advance: BTreeMap::new(),
-        prior_year_basis: BTreeMap::new(),
         current_minima: BTreeMap::new(),
         prior_minima: BTreeMap::new(),
         missing_prior: BTreeSet::new(),
         prior_issue: None,
         trace: Vec::new(),
     };
-    let (mut current_d, mut advance_d, mut previous_d) =
-        (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    let (mut current_d, mut advance_d) = (BTreeMap::new(), BTreeMap::new());
     for a in assessed {
         let asset = a.asset;
         let mut step = json!({"asset":asset.id,"rule":a.rules.iter().map(|r|r.0).collect::<Vec<_>>().join(", "),
@@ -586,33 +630,29 @@ fn evaluate<'a>(
             "base_cents":exact(&a.base),"tax_cents":exact(&ratio(0,1))});
         if let Some((scenario, _)) = a.local {
             if req.operation != Operation::Acconto {
-                let (r, manual) = rates
+                let (r, manual, minimum) = rates
                     .find(asset, scenario, req.year)?
                     .ok_or_else(|| rate_issue("missing_rate", asset, scenario, req.year))?;
-                set_minimum(&mut out.current_minima, &asset.comune, r.minimum().unwrap())
+                set_minimum(&mut out.current_minima, &asset.comune, minimum)
                     .map_err(|_| rate_issue("minimum_conflict", asset, scenario, req.year))?;
                 let tax = book(&mut out.annual, &mut current_d, a, r, manual)?;
                 step["rate_source"] = json!(r.source);
                 step["rate_per_100000"] = json!(r.per_100000);
                 step["tax_cents"] = exact(&tax);
             }
-            if req.operation != Operation::Annual {
+            if req.operation != Operation::Annual && a.month <= 6 {
                 match rates.find(asset, scenario, req.year - 1)? {
-                    Some((r, manual)) => {
-                        set_minimum(&mut out.prior_minima, &asset.comune, r.minimum().unwrap())
-                            .map_err(|_| {
-                                rate_issue("minimum_conflict", asset, scenario, req.year - 1)
-                            })?;
-                        if a.month <= 6 {
-                            let tax = book(&mut out.advance, &mut advance_d, a, r, manual)?;
-                            step["advance_rate_source"] = json!(r.source);
-                            if req.operation == Operation::Acconto {
-                                step["tax_cents"] = exact(&tax)
-                            }
+                    Some((r, manual, minimum)) => {
+                        set_minimum(&mut out.prior_minima, &asset.comune, minimum).map_err(
+                            |_| rate_issue("minimum_conflict", asset, scenario, req.year - 1),
+                        )?;
+                        let tax = book(&mut out.advance, &mut advance_d, a, r, manual)?;
+                        step["advance_rate_source"] = json!(r.source);
+                        if req.operation == Operation::Acconto {
+                            step["tax_cents"] = exact(&tax)
                         }
-                        book(&mut out.prior_year_basis, &mut previous_d, a, r, manual)?;
                     }
-                    None if req.operation == Operation::Acconto || a.month <= 6 => {
+                    None => {
                         let issue =
                             rate_issue("missing_previous_rate", asset, scenario, req.year - 1);
                         if req.operation == Operation::Acconto {
@@ -621,7 +661,6 @@ fn evaluate<'a>(
                         out.missing_prior.insert(&asset.comune);
                         out.prior_issue.get_or_insert(issue["diagnostic"].clone());
                     }
-                    None => {}
                 }
             }
         }
@@ -629,7 +668,6 @@ fn evaluate<'a>(
     }
     apply_deductions(&mut out.annual, current_d);
     apply_deductions(&mut out.advance, advance_d);
-    apply_deductions(&mut out.prior_year_basis, previous_d);
     Ok(out)
 }
 
@@ -690,6 +728,9 @@ fn calculate(mut req: Request) -> Result<Value> {
             ));
         }
         if a.id.is_empty()
+            || a.share_track
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 64)
             || a.numerator == 0
             || a.numerator > a.denominator
             || a.until.is_some_and(|d| d <= a.from)
@@ -714,7 +755,12 @@ fn calculate(mut req: Request) -> Result<Value> {
     let rates = Rates::new(&req.bundle.rates, &req.manual_rates);
     let ledger = evaluate(&req, &rates, &assessed)?;
     let annual_min = below_minimum(&ledger.annual, &ledger.current_minima);
-    let prior_min = below_minimum(&ledger.prior_year_basis, &ledger.prior_minima);
+    let advance_minima = if req.operation == Operation::Saldo {
+        &ledger.current_minima
+    } else {
+        &ledger.prior_minima
+    };
+    let advance_under_min = below_minimum(&ledger.advance, advance_minima);
     let mut keys: BTreeSet<(&str, &str)> = ledger
         .annual
         .keys()
@@ -729,7 +775,9 @@ fn calculate(mut req: Request) -> Result<Value> {
     );
     let due_date = day(req.year, 6, 16);
     let mut total = 0i64;
+    let mut payment_total = 0i64;
     let mut rows = Vec::new();
+    let mut threshold_issue = None;
     let mut payment_ready = req.operation != Operation::Annual;
     for (comune, tributo) in keys {
         let current = ledger.annual.get(&(comune, tributo));
@@ -738,12 +786,41 @@ fn calculate(mut req: Request) -> Result<Value> {
             Some(row) if !annual_min.contains(comune) => round_cents(&row.tax, 100)?,
             _ => 0,
         };
+        let local_advance_policy = advance_minima.get(comune).and_then(|m| m.defer_advance);
+        let under_min = advance_under_min.contains(comune) && !annual_min.contains(comune);
         let advance = match prior {
-            Some(row) if req.operation == Operation::Acconto || !annual_min.contains(comune) => {
+            Some(row)
+                if !annual_min.contains(comune)
+                    && !(under_min && local_advance_policy == Some(true)) =>
+            {
                 round_cents(&row.tax, 100)?
             }
             _ => 0,
         };
+        let threshold_review = under_min
+            && advance > 0
+            && (local_advance_policy.is_none() || req.operation == Operation::Acconto);
+        if threshold_review && req.operation == Operation::Saldo && threshold_issue.is_none() {
+            if let Some((asset, scenario)) = assessed.iter().find_map(|a| {
+                a.local
+                    .filter(|(scenario, code)| {
+                        a.asset.comune == comune
+                            && *code == tributo
+                            && rates
+                                .find(a.asset, *scenario, req.year)
+                                .is_ok_and(|r| r.is_some())
+                    })
+                    .map(|(scenario, _)| (a.asset, scenario))
+            }) {
+                if let Some((rate, _, _)) = rates.find(asset, scenario, req.year)? {
+                    let mut issue =
+                        rate_issue("advance_threshold_review", asset, scenario, req.year);
+                    issue["diagnostic"]["rate"]["mef_rate"] = json!(rate.per_100000);
+                    issue["diagnostic"]["rate"]["mef_source"] = json!(rate.source);
+                    threshold_issue = Some(issue["diagnostic"].clone());
+                }
+            }
+        }
         let relevant = req
             .payments
             .iter()
@@ -758,6 +835,20 @@ fn calculate(mut req: Request) -> Result<Value> {
             .map(|p| p.cents)
             .sum();
         let paid_advance: i64 = relevant.clone().filter(as_advance).map(|p| p.cents).sum();
+        let unallocated_advance = relevant
+            .clone()
+            .filter(as_advance)
+            .any(|p| p.date > due_date && !p.principal_confirmed);
+        let known_advance = relevant
+            .clone()
+            .filter(as_advance)
+            .filter(|p| p.date <= due_date || p.principal_confirmed)
+            .map(|p| p.cents)
+            .sum::<i64>();
+        let saldo_date = day(req.year, 12, 16);
+        let unallocated = relevant.clone().any(|p| {
+            p.date < day(req.year, 1, 1) || (p.phase == Operation::Annual && p.date > due_date)
+        });
         let paid: i64 = relevant.map(|p| p.cents).sum();
         let due = if req.operation == Operation::Acconto {
             advance
@@ -769,12 +860,17 @@ fn calculate(mut req: Request) -> Result<Value> {
         } else {
             paid
         };
-        let missing = ledger.missing_prior.contains(comune);
+        let missing_rate = ledger.missing_prior.contains(comune);
+        let missing = missing_rate || threshold_review;
         let shortage = (!missing && req.as_of > due_date && req.operation != Operation::Annual)
             .then_some((advance - timely).max(0));
         let balance = (!missing && req.operation == Operation::Saldo)
-            .then_some((annual - timely.max(advance) - (paid - paid_advance)).max(0));
-        let remaining = (due - matched_paid).max(0);
+            .then_some((annual - known_advance.max(advance) - (paid - paid_advance)).max(0));
+        let outstanding_advance = shortage
+            .filter(|_| !unallocated_advance)
+            .map(|due| (due - (known_advance - timely)).max(0));
+        let reconciled = matched_paid - paid_advance + known_advance;
+        let remaining = (due - reconciled).max(0);
         let participating = if req.operation == Operation::Acconto {
             prior
         } else {
@@ -795,41 +891,60 @@ fn calculate(mut req: Request) -> Result<Value> {
             Operation::Acconto => advance_deduction,
             Operation::Saldo => (annual_deduction - advance_deduction).max(0),
         };
+        let payable = if req.operation == Operation::Saldo {
+            balance.unwrap_or(0)
+        } else {
+            remaining
+        };
         let candidate = count <= 99
-            && remaining % 100 == 0
+            && count > 0
+            && payable % 100 == 0
+            && payable <= 999999999
+            && !unallocated
+            && !(unallocated_advance && paid_advance > advance && paid_advance > timely)
             && req.as_of.year() == req.year
             && match req.operation {
                 Operation::Acconto => {
-                    req.as_of <= due_date && paid == 0 && !prior_min.contains(comune)
+                    req.as_of <= due_date
+                        && paid == paid_advance
+                        && !threshold_review
+                        && (paid_advance == 0 || req.payments_confirmed)
                 }
                 Operation::Saldo => {
                     req.payments_confirmed
                         && !missing
                         && req.as_of >= day(req.year, 10, 28)
-                        && req.as_of <= day(req.year, 12, 16)
-                        && timely >= advance
-                        && paid == timely
+                        && req.as_of <= saldo_date
                 }
                 Operation::Annual => false,
             };
-        payment_ready &= (remaining == 0 && shortage.unwrap_or(0) == 0 && !missing) || candidate;
+        payment_ready &= (payable == 0 && !missing && !unallocated) || candidate;
+        if candidate {
+            payment_total += payable;
+        }
         total += remaining;
         rows.push(json!({"key":format!("{comune}:{tributo}"),"comune":comune,"tributo":tributo,
             "beneficiary":if tributo=="3925" {"stato"} else {"comune"},
             "annual_cents":(req.operation!=Operation::Acconto).then_some(annual),
-            "advance_cents":(!missing && req.operation!=Operation::Annual).then_some(advance),
+            "advance_cents":(!missing_rate && req.operation!=Operation::Annual).then_some(advance),
+            "threshold_review":threshold_review,
             "due_cents":due,"paid_cents":matched_paid,"remaining_cents":remaining,"excess_cents":(matched_paid-due).max(0),
-            "advance_shortage_cents":shortage,"ordinary_balance_cents":balance,
+            "advance_shortage_cents":shortage,"advance_outstanding_cents":outstanding_advance,
+            "ordinary_balance_cents":balance,"payment_cents":payable,
+            "saldo_due_cents":balance.map(|_| (annual - known_advance.max(advance)).max(0)),
+            "advance_late_unallocated":unallocated_advance,
+            "advance_count":prior.map(|p|p.assets.len()),"advance_deduction_cents":advance_deduction,
+            "unallocated_payment":unallocated,
             "advance_late_cents":paid_advance-timely,"deduction_cents":deduction,
             "count":count,"changed":participating.is_some_and(|row|row.changed),"manual":manual,"annual_deduction_cents":annual_deduction,
             "year":req.year,"acconto":req.operation==Operation::Acconto,"saldo":req.operation==Operation::Saldo,
-            "ravvedimento":false,"section":"EL","payment_line":candidate && remaining>0}));
+            "ravvedimento":false,"section":"EL","payment_line":candidate && payable>0}));
     }
     Ok(
         json!({"status":"ok","core":env!("CARGO_PKG_VERSION"),"input_digest":digest(&req),
         "bundle_digest":digest(&req.bundle),"year":req.year,"operation":req.operation,"as_of":req.as_of,
-        "rows":rows,"trace":ledger.trace,"remaining_cents":total,"payment_candidate":payment_ready && total>0,
+        "rows":rows,"trace":ledger.trace,"remaining_cents":total,"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
         "rounding_source":req.bundle.rounding_source,"installments_source":req.bundle.installments_source,
-        "prior_rate_diagnostic":ledger.prior_issue}),
+        "prior_rate_diagnostic":ledger.prior_issue,"threshold_diagnostic":threshold_issue}),
     )
 }

@@ -1,12 +1,14 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../assets/holdings.dart';
 import '../native/engine.dart';
 import '../reports/documents.dart';
 import '../storage/db.dart';
 import 'presentation.dart';
+import 'mef.dart';
+import 'ravvedimento.dart';
 
 const diagnostics = {
   'incomplete_scope':
@@ -27,6 +29,8 @@ const diagnostics = {
       'Categoria o uso fuori dalla copertura di questa versione.',
   'transfer_tie':
       'I giorni sono pari. Indica se il periodo inizia con un acquisto o termina con una cessione.',
+  'disjoint_quota':
+      'Una quota risulta ceduta e riacquisita nello stesso mese. Verifica gli atti e registra separatamente le quote distinte.',
   'overlapping_periods': 'Più periodi si sovrappongono per lo stesso immobile.',
   'intra_month_change':
       'Nel mese cambiano quota, valore o condizioni. Serve una verifica della liquidazione del mese.',
@@ -51,6 +55,8 @@ const diagnostics = {
       'La condizione o la combinazione di benefici richiede una verifica.',
   'rural_confirmation': 'Conferma l’uso rurale strumentale del fabbricato.',
   'unsupported_year': 'Anno fuori copertura.',
+  'calculation_failed':
+      'Il calcolo di questa persona non è riuscito. Riprova dopo aver riaperto l’archivio.',
   'invalid_input': 'I dati non rispettano i vincoli del motore.',
 };
 
@@ -155,7 +161,7 @@ class _CalculateState extends State<Calculate> {
                 ? null
                 : (v) => setState(() => complete = v == true),
           ),
-          if (phase == 'saldo') ...[
+          if (phase == 'saldo' || phase == 'acconto') ...[
             FutureBuilder(
               future: paymentList(),
               builder: (context, snapshot) {
@@ -240,7 +246,7 @@ class _CalculateState extends State<Calculate> {
               : calculate,
           child: Text(
             busy
-                ? 'Calcolo in corso…'
+                ? 'Calcolo e verifica delle aliquote…'
                 : step == 0
                 ? 'Continua'
                 : 'Calcola IMU',
@@ -265,7 +271,13 @@ class _CalculateState extends State<Calculate> {
     title: Text(
       diagnostics[d['code']] ?? 'Calcolo non disponibile per i dati inseriti.',
     ),
-    subtitle: d['label'] == null ? null : Text(d['label'] as String),
+    subtitle: Text(
+      [
+        if (d['label'] case final String label) label,
+        if (d['rate'] case {'mef_status': final String status})
+          mefMessages[status] ?? '',
+      ].join(' · '),
+    ),
     trailing: d['rate'] != null || d['asset'] != null
         ? const Icon(Icons.chevron_right)
         : null,
@@ -315,6 +327,7 @@ class _CalculateState extends State<Calculate> {
                   'unsupported_right' => 2,
                   'intra_month_change' ||
                   'transfer_tie' ||
+                  'disjoint_quota' ||
                   'overlapping_periods' => 3,
                   _ => 4,
                 },
@@ -356,35 +369,44 @@ class _CalculateState extends State<Calculate> {
       final properties = await widget.archive.properties();
       final labels = {for (final p in properties) p['id']: p['label']};
       final batch = <Json>[];
+      final attempts = <(int, String), Json>{};
       for (final p in selected) {
         final id = p['id'] as String;
         final name = '${p['first']} ${p['last']}';
-        final request = await widget.archive.assemble(
-          id,
-          year,
-          phase,
-          complete,
-          date,
-          paymentsConfirmed: paymentsConfirmed,
-        );
-        final result = await engine('calculate', request);
-        if (result['status'] != 'ok') {
-          final diag = result['diagnostic'] as Json;
-          diag['label'] = labels[diag['asset']];
-          diag['subject'] = id;
-          final matching = (request['assets'] as List)
-              .cast<Json>()
-              .where((a) => a['id'] == diag['asset'])
-              .map((a) => a['period_id'])
-              .toSet();
-          if (matching.length == 1) diag['period_id'] = matching.single;
-          batch.add({'name': name, 'diagnostic': diag});
-        } else {
-          final saved = await widget.archive.saveCalculation(request, result);
+        try {
+          final (request, result) = await calculateWithMef(
+            widget.archive,
+            id,
+            year,
+            phase,
+            complete,
+            date,
+            paymentsConfirmed,
+            attempts,
+          );
+          if (result['status'] != 'ok') {
+            final diag = result['diagnostic'] as Json;
+            diag['label'] = labels[diag['asset']];
+            diag['subject'] = id;
+            final matching = (request['assets'] as List)
+                .cast<Json>()
+                .where((a) => a['id'] == diag['asset'])
+                .map((a) => a['period_id'])
+                .toSet();
+            if (matching.length == 1) diag['period_id'] = matching.single;
+            batch.add({'name': name, 'diagnostic': diag});
+          } else {
+            final saved = await widget.archive.saveCalculation(request, result);
+            batch.add({
+              'name': name,
+              'saved': saved,
+              'remaining': result['remaining_cents'],
+            });
+          }
+        } catch (_) {
           batch.add({
             'name': name,
-            'saved': saved,
-            'remaining': result['remaining_cents'],
+            'diagnostic': {'code': 'calculation_failed'},
           });
         }
       }
@@ -404,6 +426,71 @@ class _CalculateState extends State<Calculate> {
       if (mounted) setState(() => busy = false);
     }
   }
+}
+
+Future<(Json, Json)> calculateWithMef(
+  Archive archive,
+  String id,
+  int year,
+  String phase,
+  bool complete,
+  DateTime date,
+  bool paymentsConfirmed,
+  Map<(int, String), Json> attempts,
+) async {
+  var request = await archive.assemble(
+    id,
+    year,
+    phase,
+    complete,
+    date,
+    paymentsConfirmed: paymentsConfirmed,
+  );
+  var result = await engine('calculate', request);
+  while (true) {
+    final issue = result['diagnostic'] ?? result['prior_rate_diagnostic'];
+    if (issue is! Json) break;
+    if (!['missing_rate', 'missing_previous_rate'].contains(issue['code']) ||
+        issue['rate'] is! Json)
+      break;
+    final rate = issue['rate'] as Json;
+    final key = (rate['year'] as int, rate['comune'] as String);
+    final already = attempts.containsKey(key);
+    final mef = attempts[key] ??= await archive.mef.acquire(
+      key.$1,
+      key.$2,
+      date,
+    );
+    final rates = mef['rates'] as Json?;
+    final value = rate['local_case'] == null
+        ? rates?.entries
+              .where((e) => e.key == rate['scenario'])
+              .firstOrNull
+              ?.value
+        : null;
+    final minimum = await archive.municipalityMinimum(key.$1, key.$2);
+    if (!already && value != null && minimum != null) {
+      request = await archive.assemble(
+        id,
+        year,
+        phase,
+        complete,
+        date,
+        paymentsConfirmed: paymentsConfirmed,
+      );
+      result = await engine('calculate', request);
+      continue;
+    }
+    rate['mef_status'] = value != null && minimum == null
+        ? 'minimum'
+        : mef['rates'] != null
+        ? 'interpretation'
+        : mef['status'];
+    rate['mef_source'] = mef['source'] ?? mef['index'];
+    if (value != null && minimum == null) rate['mef_rate'] = value;
+    break;
+  }
+  return (request, result);
 }
 
 class ManualRate extends StatefulWidget {
@@ -429,7 +516,9 @@ class _ManualRateState extends State<ManualRate> {
       (widget.proposal?['requires'] as List? ?? []).cast<String>();
   late String localCase = widget.proposal?['local_case'] as String? ?? '';
   String rate = '', minimum = '', source = '';
+  int? get officialRate => widget.proposal?['mef_rate'] as int?;
   bool inclusive = true, checked = false, busy = false;
+  bool? deferAdvance;
   int key = 0;
 
   @override
@@ -456,6 +545,8 @@ class _ManualRateState extends State<ManualRate> {
           2,
         );
         inclusive = recovered['inclusive'] == 1;
+        if (recovered['defer_advance'] case final int value)
+          deferAdvance = value == 1;
         key++;
       });
     }
@@ -487,6 +578,7 @@ class _ManualRateState extends State<ManualRate> {
                     setState(() {
                       year = v!;
                       minimum = '';
+                      deferAdvance = null;
                       key++;
                       checked = false;
                     });
@@ -531,19 +623,28 @@ class _ManualRateState extends State<ManualRate> {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: comune == null ? null : openMef,
+              onPressed: comune == null ? null : () => openMef(),
               icon: const Icon(Icons.open_in_new),
               label: const Text('Apri prospetto e regolamento sul MEF'),
             ),
           ),
-          input(
-            'Aliquota in percentuale',
-            number: true,
-            set: (v) => rate = v,
-            help:
-                'Per un’aliquota dell’1,14%, scrivi 1,14. Se il prospetto usa 11,4 per mille, scrivi 1,14.',
-          ),
+          if (officialRate case final int value)
+            Text('Aliquota ufficiale: ${(value / 1000).toStringAsFixed(3)}%')
+          else
+            input(
+              'Aliquota in percentuale',
+              number: true,
+              set: (v) => rate = v,
+              help:
+                  'Per un’aliquota dell’1,14%, scrivi 1,14. Se il prospetto usa 11,4 per mille, scrivi 1,14.',
+            ),
           const SizedBox(height: 12),
+          if (widget.proposal?['mef_source'] case final String source)
+            TextButton.icon(
+              onPressed: () => openMef(Uri.tryParse(source.split(' · ').first)),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Apri la fonte usata per l’aliquota'),
+            ),
           input(
             'Soglia annua in euro',
             key: ValueKey(key),
@@ -559,8 +660,37 @@ class _ManualRateState extends State<ManualRate> {
             title: const Text('Anche un importo pari alla soglia è escluso'),
             onChanged: (v) => setState(() => inclusive = v == true),
           ),
+          DropdownButtonFormField<String>(
+            key: ValueKey('minimum-$key'),
+            initialValue: deferAdvance == null
+                ? 'unknown'
+                : deferAdvance!
+                ? 'yes'
+                : 'no',
+            decoration: const InputDecoration(
+              labelText:
+                  'Il regolamento permette di rinviare un piccolo acconto?',
+            ),
+            isExpanded: true,
+            items: const [
+              DropdownMenuItem(value: 'unknown', child: Text('Da verificare')),
+              DropdownMenuItem(
+                value: 'no',
+                child: Text('No, soglia solo sul totale annuo'),
+              ),
+              DropdownMenuItem(
+                value: 'yes',
+                child: Text('Sì, entro la soglia anche per l’acconto'),
+              ),
+            ],
+            onChanged: (v) => setState(
+              () => deferAdvance = v == 'unknown' ? null : v == 'yes',
+            ),
+          ),
           input(
-            'Delibera o prospetto, pagina e riferimento',
+            officialRate == null
+                ? 'Delibera o prospetto, pagina e riferimento'
+                : 'Regolamento, articolo sulla soglia',
             set: (v) => source = v.trim(),
           ),
           CheckboxListTile(
@@ -586,6 +716,7 @@ class _ManualRateState extends State<ManualRate> {
       setState(() {
         comune = selected;
         minimum = '';
+        deferAdvance = null;
         key++;
         checked = false;
       });
@@ -593,16 +724,17 @@ class _ManualRateState extends State<ManualRate> {
     }
   }
 
-  Future<void> openMef() async {
-    final uri = Uri.https(
-      'www1.finanze.gov.it',
-      '/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm',
-      {'anno': '$year', 'cc': comune!['code'] as String},
-    );
+  Future<void> openMef([Uri? source]) async {
+    final uri =
+        source != null &&
+            source.scheme == 'https' &&
+            ['www1.finanze.gov.it', 'www.finanze.gov.it'].contains(source.host)
+        ? source
+        : mefIndex(year, comune!['code'] as String);
     try {
-      await Process.start('xdg-open', [
-        uri.toString(),
-      ], mode: ProcessStartMode.detached);
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw StateError('Browser non disponibile.');
+      }
     } catch (e) {
       if (mounted)
         await showDialog<void>(
@@ -622,7 +754,7 @@ class _ManualRateState extends State<ManualRate> {
   }
 
   Future<void> save() async {
-    final r = decimal(rate, precision: 3);
+    final r = officialRate ?? decimal(rate, precision: 3);
     final m = decimal(minimum);
     final (min, max) = switch (scenario) {
       'productive_d' => (760, 1140),
@@ -664,6 +796,7 @@ class _ManualRateState extends State<ManualRate> {
         rate: r,
         minimum: m,
         inclusive: inclusive,
+        deferAdvance: deferAdvance,
         source: source,
       );
       if (mounted) Navigator.pop(context, true);
@@ -696,6 +829,8 @@ class _ActualPaymentState extends State<ActualPayment> {
   String? tributo;
   String phase = 'acconto', amount = '', receipt = '';
   DateTime? date;
+  bool isSettlement = false;
+  String principal = '', penalty = '', interest = '';
   bool busy = false;
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -787,9 +922,27 @@ class _ActualPaymentState extends State<ActualPayment> {
             number: true,
             set: (v) => amount = v,
           ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: isSettlement,
+            title: const Text('La quietanza indica un ravvedimento'),
+            subtitle: const Text(
+              'Usa gli importi documentati del capitale, della sanzione e degli interessi.',
+            ),
+            onChanged: busy
+                ? null
+                : (v) => setState(() => isSettlement = v == true),
+          ),
+          if (isSettlement) ...[
+            input('Capitale in euro', number: true, set: (v) => principal = v),
+            input('Sanzione in euro', number: true, set: (v) => penalty = v),
+            input('Interessi in euro', number: true, set: (v) => interest = v),
+          ],
           const SizedBox(height: 12),
           input(
-            'Riferimento quietanza (facoltativo)',
+            isSettlement
+                ? 'Riferimento quietanza'
+                : 'Riferimento quietanza (facoltativo)',
             set: (v) => receipt = v.trim(),
           ),
         ],
@@ -844,6 +997,15 @@ class _ActualPaymentState extends State<ActualPayment> {
         date: date!,
         phase: phase,
         receipt: receipt,
+        settlement: !isSettlement
+            ? null
+            : {
+                'date': civil(date!),
+                'payment_total_cents': cents,
+                'principal_cents': decimal(principal) ?? 0,
+                'penalty_cents': decimal(penalty) ?? -1,
+                'interest_cents': decimal(interest) ?? -1,
+              },
       );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -914,6 +1076,8 @@ class _CalculationDetailState extends State<CalculationDetail> {
   late final rows = (result['rows'] as List).cast<Json>();
   late final f24Rows = rows.where((r) => r['payment_line'] == true).toList();
   bool get fiscalReady => verified && !registered;
+  int get payable =>
+      (result['payment_total_cents'] ?? result['remaining_cents']) as int;
   bool busy = false;
   bool registered = false;
   bool verified = false;
@@ -967,6 +1131,13 @@ class _CalculationDetailState extends State<CalculationDetail> {
                         'Saldo ordinario ${euro(row['ordinary_balance_cents'] as int)}',
                       if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
                         'Acconto carente alla scadenza ${euro(row['advance_shortage_cents'] as int)}',
+                      if ((row['advance_outstanding_cents'] as int? ?? 0) > 0)
+                        'Capitale acconto residuo ${euro(row['advance_outstanding_cents'] as int)}',
+                      if (row['threshold_review'] == true)
+                        'Acconto vicino alla soglia: verifica se il regolamento consente il rinvio al saldo',
+                      if (row['unallocated_payment'] == true ||
+                          row['advance_late_unallocated'] == true)
+                        'Verifica l’imputazione alla rata del versamento registrato',
                       if ((row['advance_late_cents'] as int? ?? 0) > 0)
                         'Acconto registrato dopo la scadenza ${euro(row['advance_late_cents'] as int)}',
                       if ((row['excess_cents'] as int? ?? 0) > 0)
@@ -978,6 +1149,32 @@ class _CalculationDetailState extends State<CalculationDetail> {
                 ),
             ],
           ),
+          for (final row in rows) ...[
+            if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
+              ListTile(
+                title: Text(
+                  'Regolarizza acconto · ${row['comune']} / ${row['tributo']}',
+                ),
+                onTap: () => openRavvedimento(row, 'acconto'),
+              ),
+            if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
+                civil(DateTime.now()).compareTo("${result['year']}-12-16") > 0)
+              ListTile(
+                title: Text(
+                  'Regolarizza saldo · ${row['comune']} / ${row['tributo']}',
+                ),
+                onTap: () => openRavvedimento(row, 'saldo'),
+              ),
+          ],
+          if (result['threshold_diagnostic'] case final Json issue)
+            ListTile(
+              title: const Text('Verifica la soglia dell’acconto'),
+              subtitle: const Text(
+                'Controlla se il regolamento consente di rinviare la prima rata al saldo.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => priorRate(issue),
+            ),
           if (result['prior_rate_diagnostic'] case final Json issue)
             ListTile(
               title: const Text('Completa le aliquote dell’acconto'),
@@ -1004,9 +1201,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
                     child: SelectableText(f24Text(row)),
                   ),
                 const SizedBox(height: 8),
-                Text(
-                  'Totale a debito ${euro(result['remaining_cents'] as int)}',
-                ),
+                Text('Totale a debito ${euro(payable)}'),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
@@ -1021,7 +1216,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
             const ListTile(
               title: Text('Righi F24 non abilitati'),
               subtitle: Text(
-                'Completa la verifica di aliquote, versamenti e scadenza. Un acconto tardivo o insufficiente può richiedere il ravvedimento.',
+                'Completa la verifica di aliquote e versamenti. Verifica la scadenza della rata e gli eventuali importi da regolarizzare.',
               ),
             ),
           if (registered)
@@ -1117,15 +1312,16 @@ class _CalculationDetailState extends State<CalculationDetail> {
   Future<Json?> recalculate() async {
     final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
     final previous = snapshot['input'] as Json;
-    final request = await widget.archive.assemble(
+    final (request, fresh) = await calculateWithMef(
+      widget.archive,
       widget.calc['persona'] as String,
       widget.calc['year'] as int,
       widget.calc['phase'] as String,
       true,
       DateTime.now(),
-      paymentsConfirmed: previous['payments_confirmed'] == true,
+      previous['payments_confirmed'] == true,
+      {},
     );
-    final fresh = await engine('calculate', request);
     if (fresh['status'] != 'ok') {
       if (mounted)
         await showProblem(
@@ -1137,16 +1333,29 @@ class _CalculationDetailState extends State<CalculationDetail> {
     return widget.archive.saveCalculation(request, fresh);
   }
 
-  String f24Text(Json row) {
-    final flag = (String key) => row[key] == true ? 'Sì' : 'No';
-    final deduction = row['deduction_cents'] as int? ?? 0;
-    return [
-      'Sezione ${row['section']} · Comune ${row['comune']} · Tributo ${row['tributo']} · Anno ${row['year']}',
-      'Beneficiario ${row['beneficiary'] == 'stato' ? 'Stato' : 'Comune'} · Immobili ${row['count']}',
-      'Acconto ${flag('acconto')} · Saldo ${flag('saldo')} · Variati ${flag('changed')} · Ravvedimento No',
-      if (deduction > 0) 'Detrazione della rata ${euro(deduction)}',
-      'Importo a debito ${euro(row['remaining_cents'] as int)}',
-    ].join('\n');
+  String f24Text(Json row) => f24Line(row);
+
+  Future<void> openRavvedimento(Json row, String installment) async {
+    final advance = installment == 'acconto';
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Ravvedimento(
+          widget.archive,
+          proposal: {
+            ...row,
+            'persona': widget.calc['persona'],
+            'phase': installment,
+            'due_cents': advance
+                ? row['advance_cents']
+                : row['saldo_due_cents'],
+            if (advance) 'count': row['advance_count'] ?? row['count'],
+            if (advance) 'deduction_cents': row['advance_deduction_cents'] ?? 0,
+          },
+        ),
+      ),
+    );
+    if (saved == true && mounted) setState(() => registered = true);
   }
 
   Future<bool> f24IsCurrent() async {
@@ -1162,6 +1371,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
     );
     final fresh = await engine('calculate', request);
     return fresh['status'] == 'ok' &&
+        fresh['core'] == result['core'] &&
         fresh['input_digest'] == result['input_digest'] &&
         fresh['payment_candidate'] == true;
   }
@@ -1177,10 +1387,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
       }
       final content = f24Rows.map(f24Text).join('\n\n');
       await Clipboard.setData(
-        ClipboardData(
-          text:
-              '$content\n\nTotale a debito ${euro(result['remaining_cents'] as int)}',
-        ),
+        ClipboardData(text: '$content\n\nTotale a debito ${euro(payable)}'),
       );
       if (mounted)
         ScaffoldMessenger.of(

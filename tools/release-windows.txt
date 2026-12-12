@@ -1,0 +1,4 @@
+Estrai tutto il pacchetto e apri imu_manager.exe dalla cartella estratta.
+Serve Windows 10 o 11 a 64 bit. Mantieni insieme EXE, DLL e cartella data.
+Dati personali e backup restano sul dispositivo. I dati pubblici MEF richiedono
+una connessione solo per il recupero del prospetto.

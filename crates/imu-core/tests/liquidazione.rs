@@ -35,7 +35,8 @@ fn conguaglio_con_acconto_effettivo() {
     assert_eq!(run(&input)["remaining_cents"], 47900);
     input["payload"]["payments"] = json!([]);
     let missing = run(&input);
-    assert_eq!(missing["payment_candidate"], false);
+    assert_eq!(missing["payment_candidate"], true);
+    assert_eq!(missing["payment_total_cents"], 47900);
     assert_eq!(missing["rows"][0]["advance_shortage_cents"], 47900);
     assert_eq!(missing["rows"][0]["ordinary_balance_cents"], 47900);
 }
@@ -202,4 +203,107 @@ fn catalogo_e_selettore_comunale() {
     assert_eq!(result["remaining_cents"], 31500);
     input["payload"]["assets"][0]["local_case"] = json!("altro vincolo");
     assert_eq!(run(&input)["diagnostic"]["code"], "missing_rate");
+}
+
+#[test]
+fn saldo_parziale_senza_conteggiare_la_carenza_dell_acconto() {
+    let mut input = request();
+    input["payload"]["payments"] = json!([
+        {"comune":"F205","tributo":"3918","phase":"acconto","date":"2026-06-16","cents":12000},
+        {"comune":"F205","tributo":"3918","phase":"saldo","date":"2026-12-10","cents":20000}
+    ]);
+    let result = run(&input);
+    let row = &result["rows"][0];
+    assert_eq!(row["remaining_cents"], 63800);
+    assert_eq!(row["advance_outstanding_cents"], 35900);
+    assert_eq!(row["payment_cents"], 27900);
+    assert_eq!(result["payment_total_cents"], 27900);
+    input["payload"]["payments"][1]["phase"] = json!("annual");
+    assert_eq!(run(&input)["payment_candidate"], false);
+}
+
+#[test]
+fn quote_successive_e_vendita_nello_stesso_mese() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    let a = p["assets"][0].clone();
+    p["assets"] = json!([]);
+    for (from, until, n) in [
+        ("2026-04-01", "2026-04-10", 1),
+        ("2026-04-10", "2026-04-16", 2),
+        ("2026-04-16", "2026-04-25", 3),
+        ("2026-04-25", "2026-05-01", 4),
+    ] {
+        let mut segment = a.clone();
+        segment["from"] = json!(from);
+        segment["until"] = json!(until);
+        segment["denominator"] = json!(4);
+        segment["numerator"] = json!(n);
+        segment["transfer_in"] = json!(true);
+        p["assets"].as_array_mut().unwrap().push(segment);
+    }
+    let out = run(&input);
+    // Le tre tranche valgono 30, 21 e 15 giorni, la quarta ne vale 6.
+    // 957,60 × 0,75 / 12 = 59,85.
+    assert_eq!(out["remaining_cents"], 6000);
+    assert_eq!(out["rows"][0]["count"], 1);
+    let mut held = a;
+    held["from"] = json!("2026-04-04");
+    held["until"] = json!("2026-04-24");
+    input["payload"]["assets"] = json!([held]);
+    assert_eq!(run(&input)["remaining_cents"], 8000);
+}
+
+#[test]
+fn diritti_distinti_e_condizione_inframensile() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    p["assets"][0]["denominator"] = json!(2);
+    let mut usufruct = p["assets"][0].clone();
+    usufruct["right"] = json!("usufruct");
+    usufruct["share_track"] = json!("quota-separata");
+    p["assets"].as_array_mut().unwrap().push(usufruct);
+    let result = run(&input);
+    assert_eq!(result["remaining_cents"], 95800);
+    assert_eq!(result["rows"][0]["count"], 1);
+    let p = &mut input["payload"];
+    p["assets"].as_array_mut().unwrap().pop();
+    let mut change = p["assets"][0].clone();
+    p["assets"][0]["until"] = json!("2026-04-20");
+    change["from"] = json!("2026-04-20");
+    change["usage"] = json!("main_home");
+    p["assets"].as_array_mut().unwrap().push(change);
+    assert_eq!(run(&input)["diagnostic"]["code"], "intra_month_change");
+}
+
+#[test]
+fn ravvedimento_tra_due_tassi_con_acconto_parziale() {
+    let bundle: Value =
+        serde_json::from_str(include_str!("../../../app/assets/rules.json")).unwrap();
+    let mut input = json!({"protocol":1,"op":"ravvedimento","payload":{
+        "bundle":bundle,"input":{
+            "year":2025,"phase":"saldo","date":"2026-01-15","comune":"F205",
+            "tributo":"3918","count":1,"changed":false,"deduction_cents":0,
+            "due_cents":100000,"scope_confirmed":true,
+            "assessment_notified":false,"control_known":false,
+            "payments":[{"date":"2025-12-12","principal_cents":20000,"settled":false}]
+        }
+    }});
+    let out = run(&input);
+    // €800 × 1,25% = €10; 15 giorni al 2% e 15 all'1,6% = €1,18.
+    assert_eq!(out["principal_cents"], 80000);
+    assert_eq!(out["penalty_cents"], 1000);
+    assert_eq!(out["interest_cents"], 118);
+    assert_eq!(out["payment_total_cents"], 81100);
+    assert_eq!(out["rows"][0]["ravvedimento"], true);
+    input["payload"]["input"]["payments"][0]["date"] = json!("2025-12-20");
+    assert_eq!(run(&input)["diagnostic"]["code"], "unallocated_late");
+    input["payload"]["input"]["payments"][0]["settled"] = json!(true);
+    assert_eq!(run(&input)["payment_total_cents"], 81100);
+    input["payload"]["input"]["assessment_notified"] = json!(true);
+    assert_eq!(run(&input)["diagnostic"]["code"], "assessment");
 }

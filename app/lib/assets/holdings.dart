@@ -3,6 +3,7 @@ import '../imu/presentation.dart';
 import '../native/engine.dart';
 import '../people/people.dart';
 import '../storage/db.dart';
+import 'holding_change.dart';
 
 const rights = {
   'ownership': 'Piena proprietà',
@@ -171,9 +172,19 @@ class HoldingDetailState extends State<HoldingDetail> {
     body: PageBody(
       title: widget.asset['label'] as String,
       caption: 'Persone, quote e periodi di possesso.',
-      action: FilledButton(
-        onPressed: () => edit(),
-        child: const Text('Aggiungi periodo o titolare'),
+      action: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton(
+            onPressed: change,
+            child: const Text('Registra variazione'),
+          ),
+          OutlinedButton(
+            onPressed: () => edit(),
+            child: const Text('Aggiungi periodo o titolare'),
+          ),
+        ],
       ),
       child: Column(
         children: [
@@ -228,6 +239,18 @@ class HoldingDetailState extends State<HoldingDetail> {
       ),
     ),
   );
+
+  Future<void> change() async {
+    final periods = await widget.archive.titles(widget.asset['id'] as String);
+    if (!mounted) return;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HoldingChange(widget.archive, widget.asset, periods),
+      ),
+    );
+    if (saved == true && mounted) setState(() {});
+  }
 
   Future<void> changeState(Json prior) async {
     var category = prior['category'] as String;
@@ -606,6 +629,24 @@ class _HoldingWizardState extends State<HoldingWizard> {
       ),
     ],
     3 => [
+      if (widget.asset != null)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Diritto separato su una quota distinta'),
+          secondary: info(
+            'Usa questa opzione soltanto se l’atto individua una quota diversa da quelle già registrate.',
+          ),
+          value: title['share_track'] != null,
+          onChanged: widget.previous == null
+              ? (v) => setState(() {
+                  if (v == true) {
+                    title['share_track'] = newId();
+                  } else {
+                    title.remove('share_track');
+                  }
+                })
+              : null,
+        ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         value: percentage,

@@ -249,6 +249,150 @@ void main() {
     final manualResult = await engine('calculate', manual);
     expect(manualResult['rows'][0]['annual_cents'], 32400);
     expect(manualResult['rows'][0]['excess_cents'], 15500);
+    final personId = person['id'] as String;
+    await restored.saveActualPayment(
+      persona: personId,
+      year: 2025,
+      comune: 'F205',
+      tributo: '3918',
+      cents: 20000,
+      date: DateTime(2025, 12, 12),
+      phase: 'saldo',
+      receipt: 'quietanza sintetica',
+    );
+    final late = <String, dynamic>{
+      'year': 2025,
+      'phase': 'saldo',
+      'date': '2026-01-15',
+      'comune': 'F205',
+      'tributo': '3918',
+      'count': 1,
+      'changed': false,
+      'deduction_cents': 0,
+      'due_cents': 100000,
+      'scope_confirmed': true,
+      'assessment_notified': false,
+      'control_known': false,
+    };
+    final settlement = await restored.previewRavvedimento(personId, late);
+    expect(settlement['payment_total_cents'], 81100);
+    await restored.registerRavvedimento(
+      personId,
+      late,
+      settlement,
+      'ravvedimento sintetico',
+    );
+    expect(
+      (await restored.paymentsFor(personId, 2025)).last['principal_cents'],
+      80000,
+    );
+    expect(
+      (await restored.previewRavvedimento(personId, late))['rows'],
+      isEmpty,
+    );
+
+    await restored.savePerson({'first': 'Bruno', 'last': 'Esempio'});
+    final buyer =
+        (await restored.people()).singleWhere(
+              (p) => p['first'] == 'Bruno',
+            )['id']
+            as String;
+    final property = (await restored.properties()).single;
+    final sellerPeriod = (await restored.titles(asset)).single;
+    await restored.transferHolding(
+      property,
+      sellerPeriod,
+      '2026-04-16',
+      buyer,
+      1,
+      2,
+      'sale',
+    );
+    final buyerPeriod = (await restored.titles(
+      asset,
+    )).singleWhere((p) => p['persona'] == buyer);
+    await restored.saveHolding(property, {
+      ...buyerPeriod,
+      'usage': 'available',
+      'confirmed': 1,
+    }, replace: buyerPeriod['id'] as String);
+    for (final (id, value) in [(personId, 61300), (buyer, 37300)]) {
+      final order = await restored.assemble(
+        id,
+        2026,
+        'annual',
+        true,
+        DateTime(2026, 12, 11),
+      );
+      final checked = await engine('calculate', order);
+      expect(checked['rows'][0]['annual_cents'], value);
+      expect(checked['rows'][0]['count'], 1);
+    }
+
+    if (Platform.environment['IMU_TEST_MEF_CACHE'] case final String official) {
+      final destination = await Directory(
+        '${restored.root.path}/mef-v1',
+      ).create();
+      for (final year in [2025, 2026]) {
+        await File(
+          '$official/$year-G273.json',
+        ).copy('${destination.path}/$year-G273.json');
+        await restored.saveManual(
+          year: year,
+          comune: 'G273',
+          scenario: 'ordinary',
+          category: 'A/2',
+          conditions: [],
+          localCase: '',
+          rate: 1060,
+          minimum: 1200,
+          inclusive: true,
+          source:
+              'Palermo, delibera 144/2020, https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155',
+        );
+      }
+      await restored.savePerson({'first': 'Carla', 'last': 'Esempio'});
+      final customer =
+          (await restored.people()).singleWhere(
+                (p) => p['first'] == 'Carla',
+              )['id']
+              as String;
+      await restored.saveHolding(
+        {
+          'label': 'Immobile sintetico per verifica Palermo',
+          'kind': 'fabbricato',
+          'comune': 'G273',
+          'category': 'A/2',
+          'income_cents': 50000,
+          'valid_from': '2026-01-01',
+        },
+        {
+          'persona': customer,
+          'right_type': 'ownership',
+          'numerator': 1,
+          'denominator': 1,
+          'valid_from': '2026-01-01',
+          'usage': 'available',
+          'confirmed': 1,
+          'changed': 0,
+        },
+      );
+      final order = await restored.assemble(
+        customer,
+        2026,
+        'saldo',
+        true,
+        DateTime(2026, 12, 11),
+        paymentsConfirmed: true,
+      );
+      final checked = await engine('calculate', order);
+      expect(checked['rows'][0]['annual_cents'], 89000);
+      expect(checked['rows'][0]['advance_cents'], 44500);
+      expect(checked['payment_total_cents'], 44500);
+      expect(checked['trace'][0]['rate_source'], contains('SHA-256'));
+      expect(checked['rows'][0]['manual'], false);
+    }
+
     final legacyArchive = Platform.environment['IMU_TEST_V1_BACKUP'];
     if (legacyArchive != null) {
       final upgraded = await restored.restore(

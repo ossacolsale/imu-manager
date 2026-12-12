@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:uuid/uuid.dart';
 
 import '../native/engine.dart';
+import '../imu/mef.dart';
 
 String newId() => const Uuid().v4();
 String stamp() => DateTime.now().toUtc().toIso8601String();
@@ -32,11 +33,11 @@ const imuTributes = {
 String checksum(List<int> bytes) => sha256.convert(bytes).toString();
 
 class _Db extends GeneratedDatabase {
-  _Db(super.executor, this.schema, {this.upgrade = const []});
+  _Db(super.executor, this.schema, {this.upgrades = const []});
   final List<String> schema;
-  final List<String> upgrade;
+  final List<List<String>> upgrades;
   @override
-  int get schemaVersion => upgrade.isEmpty ? 1 : 2;
+  int get schemaVersion => 1 + upgrades.length;
   @override
   Iterable<TableInfo<Table, Object?>> get allTables => const [];
   @override
@@ -47,10 +48,12 @@ class _Db extends GeneratedDatabase {
       }
     },
     onUpgrade: (_, from, to) => transaction(() async {
-      if (from != 1 || to != 2 || upgrade.isEmpty)
+      if (from < 1 || from >= to || to != schemaVersion)
         throw StateError('Versione archivio non supportata.');
-      for (final sql in upgrade) {
-        await customStatement(sql);
+      for (final version in upgrades.skip(from - 1)) {
+        for (final sql in version) {
+          await customStatement(sql);
+        }
       }
     }),
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
@@ -65,10 +68,11 @@ class _Db extends GeneratedDatabase {
 
 class _PrivateDb extends _Db {
   _PrivateDb(QueryExecutor executor)
-    : super(executor, [
-        ..._privateSchema,
-        ..._privateUpgrade,
-      ], upgrade: _privateUpgrade);
+    : super(
+        executor,
+        [..._privateSchema, ..._privateUpgrade, ..._privateV3],
+        upgrades: [_privateUpgrade, _privateV3],
+      );
 }
 
 class _PublicDb extends _Db {
@@ -125,6 +129,14 @@ const _privateUpgrade = [
       '$_audit, UNIQUE(year,comune,scenario,category,facts,local_case))',
 ];
 
+const _privateV3 = [
+  'ALTER TABLE aliquota_locale ADD COLUMN defer_advance INTEGER',
+  'CREATE TABLE ravvedimento_versato (versamento TEXT PRIMARY KEY REFERENCES versamento, '
+      'principal_cents INTEGER NOT NULL CHECK(principal_cents > 0), '
+      'penalty_cents INTEGER NOT NULL CHECK(penalty_cents >= 0), '
+      'interest_cents INTEGER NOT NULL CHECK(interest_cents >= 0))',
+];
+
 const _publicSchema = [
   'CREATE TABLE release (id TEXT PRIMARY KEY, bundle TEXT NOT NULL)',
   'CREATE TABLE territorio (code TEXT NOT NULL, name TEXT NOT NULL, '
@@ -136,6 +148,7 @@ const _publicSchema = [
 class Archive {
   Archive._(this.root, this.location, this._private, this._public, this.bundle);
   final Directory root;
+  late final mef = MefRates(root);
   final Directory location;
   final _Db _private;
   final _Db _public;
@@ -406,6 +419,152 @@ class Archive {
     return rows;
   }
 
+  Future<void> changeHolding(
+    Json asset,
+    Json prior,
+    String date,
+    Json next,
+    String event,
+  ) => _private.transaction(() async {
+    final start = prior['valid_from'] as String;
+    final end = prior['valid_to'] as String?;
+    if (date.compareTo(start) <= 0 ||
+        (end != null && date.compareTo(end) >= 0)) {
+      throw StateError('Scegli una data interna al periodo da modificare.');
+    }
+    await saveHolding(asset, {
+      ...prior,
+      'valid_to': date,
+      'transfer_out': false,
+    }, replace: prior['id'] as String);
+    await saveHolding(asset, {
+      ...prior,
+      ...next,
+      'valid_from': date,
+      'transfer_in': false,
+      'legal_event': event,
+      'legal_date': date,
+    });
+  });
+
+  Future<void> transferHolding(
+    Json asset,
+    Json prior,
+    String date,
+    String? buyer,
+    int n,
+    int d,
+    String event, {
+    bool changed = false,
+  }) => _private.transaction(() async {
+    final start = prior['valid_from'] as String;
+    final end = prior['valid_to'] as String?;
+    if (buyer == prior['persona'] ||
+        d < 1 ||
+        n < 1 ||
+        date.compareTo(start) <= 0 ||
+        (end != null && date.compareTo(end) >= 0) ||
+        prior['right_type'] == 'bare') {
+      throw StateError(
+        'Verifica titolare, diritto, quota e data di trasferimento.',
+      );
+    }
+    (int, int) fraction(BigInt numerator, BigInt denominator) {
+      final gcd = numerator.gcd(denominator);
+      final a = numerator ~/ gcd;
+      final b = denominator ~/ gcd;
+      if (a < BigInt.zero || a > b || b > BigInt.from(0xFFFFFFFF)) {
+        throw StateError('La quota risultante non è rappresentabile.');
+      }
+      return (a.toInt(), b.toInt());
+    }
+
+    final sn = BigInt.from(prior['numerator'] as int);
+    final sd = BigInt.from(prior['denominator'] as int);
+    final tn = BigInt.from(n);
+    final td = BigInt.from(d);
+    final retained = fraction(sn * td - tn * sd, sd * td);
+    final other = buyer == null
+        ? <Json>[]
+        : (await titles(asset['id'] as String))
+              .where(
+                (t) =>
+                    t['persona'] == buyer &&
+                    ((t['valid_to'] as String?)?.compareTo(date) ?? 1) > 0 &&
+                    (end == null ||
+                        (t['valid_from'] as String).compareTo(end) < 0),
+              )
+              .toList();
+    if (other.length > 1 ||
+        (other.isNotEmpty &&
+            ((other.single['valid_from'] as String).compareTo(date) >= 0 ||
+                other.single['right_type'] != prior['right_type'] ||
+                (end != null && other.single['valid_to'] != end) ||
+                ((other.single['valid_to'] as String?)?.compareTo(
+                          end ?? '9999-12-31',
+                        ) ??
+                        1) <
+                    0))) {
+      throw StateError(
+        'Il destinatario ha un periodo da verificare. Apri la sua posizione.',
+      );
+    }
+    final metadata = {'legal_event': event, 'legal_date': date};
+    final sellerChanged = changed || prior['changed'] == 1 ? 1 : 0;
+    await saveHolding(asset, {
+      ...prior,
+      ...metadata,
+      'changed': sellerChanged,
+      'valid_to': date,
+      'transfer_out': true,
+    }, replace: prior['id'] as String);
+    if (retained.$1 > 0) {
+      await saveHolding(asset, {
+        ...prior,
+        ...metadata,
+        'changed': sellerChanged,
+        'valid_from': date,
+        'transfer_in': false,
+        'numerator': retained.$1,
+        'denominator': retained.$2,
+      });
+    }
+    if (buyer == null) return;
+    if (other.isEmpty) {
+      await saveHolding(asset, {
+        ...metadata,
+        'changed': changed ? 1 : 0,
+        'persona': buyer,
+        'right_type': prior['right_type'],
+        'numerator': n,
+        'denominator': d,
+        'valid_from': date,
+        'valid_to': end,
+        'confirmed': 0,
+        'transfer_in': true,
+      });
+    } else {
+      final period = other.single;
+      final bn = BigInt.from(period['numerator'] as int);
+      final bd = BigInt.from(period['denominator'] as int);
+      final combined = fraction(bn * td + tn * bd, bd * td);
+      await saveHolding(asset, {
+        ...period,
+        'valid_to': date,
+        'transfer_out': false,
+      }, replace: period['id'] as String);
+      await saveHolding(asset, {
+        ...period,
+        ...metadata,
+        'changed': changed || period['changed'] == 1 ? 1 : 0,
+        'valid_from': date,
+        'transfer_in': true,
+        'numerator': combined.$1,
+        'denominator': combined.$2,
+      });
+    }
+  });
+
   Future<void> saveHolding(Json asset, Json title, {String? replace}) async {
     final now = stamp();
     final id = asset['id'] as String? ?? newId();
@@ -462,14 +621,17 @@ class Archive {
       for (final at in boundaries) {
         var n = BigInt.zero;
         var d = BigInt.one;
-        final persons = <Object>{};
+        final tracks = <(Object, String?)>{};
         for (final t in concurrent) {
           final end = t['valid_to'] as String?;
           if ((t['valid_from'] as String).compareTo(at) > 0 ||
               (end != null && end.compareTo(at) <= 0))
             continue;
-          if (!persons.add(t['persona'] as Object))
-            throw StateError('Periodi sovrapposti per la stessa persona.');
+          if (!tracks.add((
+            t['persona'] as Object,
+            t['share_track'] as String?,
+          )))
+            throw StateError('Periodi sovrapposti per la stessa quota.');
           final td = BigInt.from(t['denominator'] as int);
           n = n * td + d * BigInt.from(t['numerator'] as int);
           d *= td;
@@ -515,6 +677,9 @@ class Archive {
               'transfer_out',
               'included_appurtenances',
               'local_case',
+              'legal_event',
+              'legal_date',
+              'share_track',
             ])
               if (title[field] != null) field: title[field],
           }),
@@ -534,15 +699,17 @@ class Archive {
     required int rate,
     required int minimum,
     required bool inclusive,
+    bool? deferAdvance,
     required String source,
-  }) async {
+  }) => _private.transaction(() async {
     await _private.customStatement(
       '''
       INSERT INTO aliquota_locale
-        (id,year,comune,scenario,category,facts,local_case,rate,minimum_cents,inclusive,source,created,updated)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(year,comune,scenario,category,facts,local_case)
+        (id,year,comune,scenario,category,facts,local_case,rate,minimum_cents,inclusive,source,created,updated,defer_advance)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(year,comune,scenario,category,facts,local_case)
       DO UPDATE SET rate=excluded.rate,minimum_cents=excluded.minimum_cents,inclusive=excluded.inclusive,
-        source=excluded.source,updated=excluded.updated,revision=revision+1
+        source=excluded.source,updated=excluded.updated,revision=revision+1,
+        defer_advance=COALESCE(excluded.defer_advance,aliquota_locale.defer_advance)
     ''',
       [
         newId(),
@@ -558,13 +725,32 @@ class Archive {
         source,
         stamp(),
         stamp(),
+        deferAdvance == null
+            ? null
+            : deferAdvance
+            ? 1
+            : 0,
       ],
     );
-  }
+    if (deferAdvance != null) {
+      await _private.customStatement(
+        'UPDATE aliquota_locale SET defer_advance=?, updated=?, revision=revision+1 '
+        'WHERE year=? AND comune=? AND minimum_cents=? AND inclusive=? AND tombstone=0 AND defer_advance IS NULL',
+        [
+          deferAdvance ? 1 : 0,
+          stamp(),
+          year,
+          comune,
+          minimum,
+          inclusive ? 1 : 0,
+        ],
+      );
+    }
+  });
 
   Future<Json?> municipalityMinimum(int year, String comune) async {
     final entries = await _private.rows(
-      'SELECT DISTINCT minimum_cents,inclusive FROM aliquota_locale WHERE year=? AND comune=? AND tombstone=0',
+      'SELECT DISTINCT minimum_cents,inclusive,defer_advance FROM aliquota_locale WHERE year=? AND comune=? AND tombstone=0',
       [year, comune],
     );
     if (entries.length == 1) return entries.single;
@@ -575,8 +761,14 @@ class Archive {
     if (official.isEmpty) return null;
     final first = official.first;
     return {
-      'minimum_cents': (first['minimum_euros'] as int) * 100,
-      'inclusive': 1,
+      'minimum_cents':
+          first['minimum']?['cents'] ?? (first['minimum_euros'] as int) * 100,
+      'inclusive': first['minimum']?['inclusive'] == false ? 0 : 1,
+      'defer_advance': first['minimum']?['defer_advance'] == null
+          ? null
+          : first['minimum']['defer_advance'] == true
+          ? 1
+          : 0,
     };
   }
 
@@ -679,6 +871,7 @@ class Archive {
                   rows.length > 1 &&
                   (state['valid_from'] as String).compareTo(start) > 0),
           'circumstances_confirmed': t['confirmed'] == 1,
+          if (facts['share_track'] != null) 'share_track': facts['share_track'],
           'changed': t['changed'] == 1,
           'facts': declaredFacts,
           'local_case': facts['local_case'],
@@ -703,7 +896,7 @@ class Archive {
     final communes = assets.map((a) => a['comune']).toSet();
     final known = await _private.rows(
       '''
-      SELECT year,comune,scenario,category,facts,local_case,rate AS per_100000,minimum_cents,inclusive,source
+      SELECT year,comune,scenario,category,facts,local_case,rate AS per_100000,minimum_cents,inclusive,defer_advance,source
       FROM aliquota_locale WHERE (year=? OR year=?) AND tombstone=0
     ''',
       [year, year - 1],
@@ -721,6 +914,8 @@ class Archive {
           'minimum': {
             'cents': r['minimum_cents'],
             'inclusive': r['inclusive'] == 1,
+            if (r['defer_advance'] != null)
+              'defer_advance': r['defer_advance'] == 1,
           },
           'source': r['source'],
         },
@@ -754,17 +949,58 @@ class Archive {
       }
     }
     final payments = await paymentsFor(persona, year);
+    final imported = <Json>[];
+    for (final code in communes.cast<String>()) {
+      for (final y in [year, year - 1]) {
+        final data = await mef.cached(y, code);
+        final rates = data?['rates'] as Json?;
+        if (rates == null ||
+            (bundle['rates'] as List).any(
+              (r) => r['comune'] == code && r['year'] == y,
+            ))
+          continue;
+        final minimum = await municipalityMinimum(y, code);
+        if (minimum == null) continue;
+        for (final entry in rates.entries) {
+          imported.add({
+            'year': y,
+            'comune': code,
+            'scenario': entry.key,
+            'per_100000': entry.value,
+            'minimum': {
+              'cents': minimum['minimum_cents'],
+              'inclusive': minimum['inclusive'] == 1,
+              if (minimum['defer_advance'] != null)
+                'defer_advance': minimum['defer_advance'] == 1,
+            },
+            'source': [
+              data!['source'],
+              if (data['effective_source'] != null) data['effective_source'],
+              if (data['effective_publication'] ?? data['published']
+                  case final String date)
+                'pubblicato il $date',
+              if (data['effective_sha256'] ?? data['sha256']
+                  case final String digest)
+                'SHA-256 $digest',
+            ].join(' · '),
+          });
+        }
+      }
+    }
     return {
       'bundle': {
         ...bundle,
-        'rates': (bundle['rates'] as List)
-            .cast<Json>()
-            .where(
-              (r) =>
-                  communes.contains(r['comune']) &&
-                  (r['year'] == year || r['year'] == year - 1),
-            )
-            .toList(),
+        'rates': [
+          ...(bundle['rates'] as List)
+              .cast<Json>()
+              .where(
+                (r) =>
+                    communes.contains(r['comune']) &&
+                    (r['year'] == year || r['year'] == year - 1),
+              )
+              .toList(),
+          ...imported,
+        ],
       },
       'year': year,
       'operation': operation,
@@ -777,8 +1013,9 @@ class Archive {
       'payments': payments
           .map(
             (r) => {
-              for (final k in ['comune', 'tributo', 'phase', 'date', 'cents'])
-                k: r[k],
+              for (final k in ['comune', 'tributo', 'phase', 'date']) k: r[k],
+              'cents': r['principal_cents'] ?? r['cents'],
+              if (r['principal_cents'] != null) 'principal_confirmed': true,
             },
           )
           .toList(),
@@ -797,8 +1034,10 @@ class Archive {
 
   Future<List<Json>> paymentsFor(String persona, int year) => _private.rows(
     '''
-    SELECT r.comune,r.tributo,r.phase,v.date,r.cents,v.receipt,v.id FROM riga_versamento r
+    SELECT r.comune,r.tributo,r.phase,v.date,r.cents,v.receipt,v.id,
+           rv.principal_cents,rv.penalty_cents,rv.interest_cents FROM riga_versamento r
       JOIN versamento v ON v.id=r.versamento
+      LEFT JOIN ravvedimento_versato rv ON rv.versamento=v.id
     WHERE v.persona=? AND r.year=? AND v.reversal_of IS NULL
       AND NOT EXISTS (SELECT 1 FROM versamento s WHERE s.reversal_of=v.id)
     ORDER BY v.date,r.comune,r.tributo
@@ -914,7 +1153,29 @@ class Archive {
     required String phase,
     required String receipt,
     String? calc,
+    Json? settlement,
   }) async {
+    if (settlement != null) {
+      final principal = settlement['principal_cents'] as int;
+      final penalty = settlement['penalty_cents'] as int;
+      final interest = settlement['interest_cents'] as int;
+      final due = DateTime(year, phase == 'acconto' ? 6 : 12, 16);
+      final total = principal + penalty + interest;
+      if (settlement['date'] != civil(date) ||
+          settlement['payment_total_cents'] != cents ||
+          receipt.trim().isEmpty ||
+          !['acconto', 'saldo'].contains(phase) ||
+          civil(date).compareTo(civil(due)) <= 0 ||
+          principal <= 0 ||
+          penalty < 0 ||
+          interest < 0 ||
+          cents % 100 != 0 ||
+          (total - cents).abs() > 51) {
+        throw StateError(
+          'Verifica i tre importi, la data tardiva e il riferimento alla quietanza.',
+        );
+      }
+    }
     if (cents <= 0 ||
         date.isAfter(DateTime.now()) ||
         ![2025, 2026].contains(year) ||
@@ -926,15 +1187,38 @@ class Archive {
       );
     }
     await _private.transaction(() async {
-      if (receipt.isNotEmpty &&
-          (await paymentsFor(persona, year)).any(
-            (r) =>
-                r['receipt'] == receipt &&
-                r['date'] == civil(date) &&
-                r['comune'] == comune &&
-                r['tributo'] == tributo &&
-                r['cents'] == cents,
-          )) {
+      final matching = (await paymentsFor(persona, year)).where(
+        (r) =>
+            r['date'] == civil(date) &&
+            r['comune'] == comune &&
+            r['tributo'] == tributo &&
+            r['cents'] == cents,
+      );
+      Future<void> recordSettlement(String id) => _private.customStatement(
+        'INSERT INTO ravvedimento_versato VALUES (?,?,?,?)',
+        [
+          id,
+          settlement!['principal_cents'],
+          settlement['penalty_cents'],
+          settlement['interest_cents'],
+        ],
+      );
+      if (settlement != null) {
+        final duplicates = matching.toList();
+        if (duplicates.isNotEmpty) {
+          if (duplicates.length != 1 ||
+              duplicates.single['phase'] != phase ||
+              duplicates.single['receipt'] != receipt ||
+              duplicates.single['principal_cents'] != null) {
+            throw StateError(
+              'Esiste già un versamento corrispondente. Controlla rata e quietanza nello storico.',
+            );
+          }
+          await recordSettlement(duplicates.single['id'] as String);
+          return;
+        }
+      } else if (receipt.isNotEmpty &&
+          matching.any((r) => r['receipt'] == receipt)) {
         throw StateError('Questa riga della quietanza è già registrata.');
       }
       final key = newId();
@@ -942,6 +1226,7 @@ class Archive {
         'INSERT INTO versamento VALUES (?,?,?,?,?,?,NULL)',
         [key, persona, civil(date), receipt, cents, stamp()],
       );
+      if (settlement != null) await recordSettlement(key);
       await _private.customStatement(
         'INSERT INTO riga_versamento VALUES (?,?,?,?,?,?,?,?,?)',
         [
@@ -958,6 +1243,70 @@ class Archive {
       );
     });
   }
+
+  Future<Json> previewRavvedimento(String persona, Json input) async {
+    final year = input['year'] as int;
+    final code = input['comune'] as String;
+    if (await _regime(code, '$year-01-01', '${year + 1}-01-01') != 'imu') {
+      return {
+        'status': 'blocked',
+        'diagnostic': {'code': 'unsupported_regime'},
+      };
+    }
+    final rows = (await paymentsFor(
+      persona,
+      year,
+    )).where((r) => r['comune'] == code && r['tributo'] == input['tributo']);
+    final payments = <Json>[];
+    for (final row in rows) {
+      final date = row['date'] as String;
+      if (date.compareTo(input['date'] as String) > 0) continue;
+      if (row['phase'] == 'annual' && date.compareTo('$year-06-16') > 0) {
+        return {
+          'status': 'blocked',
+          'diagnostic': {'code': 'unallocated_late'},
+        };
+      }
+      final phase = row['phase'] == 'annual' ? 'acconto' : row['phase'];
+      if (phase != input['phase']) continue;
+      payments.add({
+        'date': date,
+        'principal_cents': row['principal_cents'] ?? row['cents'],
+        'settled': row['principal_cents'] != null,
+      });
+    }
+    return engine('ravvedimento', {
+      'bundle': {...bundle, 'rates': <Json>[]},
+      'input': {...input, 'payments': payments},
+    });
+  }
+
+  Future<void> registerRavvedimento(
+    String persona,
+    Json input,
+    Json preview,
+    String receipt,
+  ) => _private.transaction(() async {
+    final fresh = await previewRavvedimento(persona, input);
+    if (fresh['status'] != 'ok' ||
+        fresh['payment_total_cents'] == null ||
+        jsonEncode(fresh) != jsonEncode(preview)) {
+      throw StateError(
+        'Il prospetto è cambiato. Calcola di nuovo il ravvedimento.',
+      );
+    }
+    await saveActualPayment(
+      persona: persona,
+      year: input['year'] as int,
+      comune: input['comune'] as String,
+      tributo: input['tributo'] as String,
+      phase: input['phase'] as String,
+      cents: fresh['payment_total_cents'] as int,
+      date: DateTime.parse(input['date'] as String),
+      receipt: receipt,
+      settlement: fresh,
+    );
+  });
 
   Future<Uint8List> backup() async {
     final temp = File(p.join(location.path, 'backup-${newId()}.stage'));
@@ -1016,7 +1365,7 @@ class Archive {
                   'ok' ||
               db.select('PRAGMA foreign_key_check').isNotEmpty ||
               (file == 'private.sqlite'
-                  ? ![1, 2].contains(version)
+                  ? ![1, 2, 3].contains(version)
                   : version != 1)) {
             throw StateError('Archivio SQLite non compatibile o danneggiato.');
           }
@@ -1027,7 +1376,8 @@ class Archive {
             try {
               for (final ddl in [
                 ..._privateSchema,
-                if (version == 2) ..._privateUpgrade,
+                if (version is int && version >= 2) ..._privateUpgrade,
+                if (version == 3) ..._privateV3,
               ])
                 reference.execute(ddl);
               String structure(sqlite.Database connection) => jsonEncode(

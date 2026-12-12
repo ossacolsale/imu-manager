@@ -100,6 +100,8 @@ pub(crate) struct Benefit {
 pub(crate) struct Minimum {
     pub cents: u32,
     pub inclusive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_advance: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -139,6 +141,7 @@ impl Rate {
         self.minimum.or(self.minimum_euros.map(|euros| Minimum {
             cents: u32::from(euros) * 100,
             inclusive: true,
+            defer_advance: None,
         }))
     }
 
@@ -178,6 +181,8 @@ pub(crate) struct Bundle {
     pub rates: Vec<Rate>,
     pub rounding_source: String,
     pub installments_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ravvedimento: Option<crate::ravvedimento::Schedule>,
 }
 
 pub(crate) fn sort_and_check_rates(rates: &mut [Rate]) -> bool {
@@ -207,6 +212,9 @@ pub(crate) fn sort_and_check_rates(rates: &mut [Rate]) -> bool {
 
 impl Bundle {
     pub fn validate(&mut self) -> Result<()> {
+        if self.ravvedimento.as_ref().is_some_and(|s| !s.valid()) {
+            return Err(invalid("ravvedimento"));
+        }
         self.years.sort_unstable();
         self.bases.sort_by(|a, b| a.id.cmp(&b.id));
         self.benefits.sort_by(|a, b| a.id.cmp(&b.id));
@@ -298,49 +306,75 @@ impl<'a> Rates<'a> {
         a: &Asset,
         scenario: Scenario,
         year: i32,
-    ) -> Result<Option<(&'a Rate, bool)>> {
+    ) -> Result<Option<(&'a Rate, bool, Minimum)>> {
         let Some(entries) = self.entries.get(&(year, a.comune.as_str(), scenario)) else {
             return Ok(None);
         };
-        let applicable: Vec<_> = entries
-            .iter()
-            .copied()
-            .filter(|(r, _)| {
-                r.category.as_ref().is_none_or(|c| *c == a.category)
-                    && r.requires.is_subset(&a.facts)
-                    && r.local_case == a.local_case
-            })
-            .collect();
-        if let Some((official, _)) = applicable.iter().find(|(_, manual)| !manual) {
-            if applicable.iter().any(|(r, manual)| {
-                *manual
-                    && (r.per_100000 != official.per_100000 || r.minimum() != official.minimum())
-            }) {
-                return Err(rate_issue("rate_conflict", a, scenario, year));
-            }
-        }
-        let mut best = None::<(&Rate, bool)>;
-        for candidate in applicable.iter().copied() {
-            let (r, manual) = candidate;
-            if applicable.iter().any(|(other, _)| {
-                r.specificity() < other.specificity()
-                    && r.requires.is_subset(&other.requires)
-                    && (r.category.is_none() || r.category == other.category)
-            }) {
-                continue;
-            }
-            if let Some((old, old_manual)) = best {
-                if r.per_100000 != old.per_100000 || r.minimum() != old.minimum() {
-                    return Err(rate_issue("rate_conflict", a, scenario, year));
-                }
-                if !old_manual {
+        let matching = |manual| {
+            entries
+                .iter()
+                .copied()
+                .filter(move |(r, is_manual)| {
+                    *is_manual == manual
+                        && r.category.as_ref().is_none_or(|c| *c == a.category)
+                        && r.requires.is_subset(&a.facts)
+                        && r.local_case == a.local_case
+                })
+                .map(|(r, _)| r)
+        };
+        let conflict = || rate_issue("rate_conflict", a, scenario, year);
+        let pick = |manual| {
+            let mut best: Option<(&Rate, Minimum)> = None;
+            for r in matching(manual) {
+                if matching(manual).any(|other| {
+                    r.specificity() < other.specificity()
+                        && r.requires.is_subset(&other.requires)
+                        && (r.category.is_none() || r.category == other.category)
+                }) {
                     continue;
                 }
+                let minimum = r.minimum().unwrap();
+                best = Some(match best {
+                    Some((old, before)) if r.per_100000 == old.per_100000 => {
+                        (old, merge_minimum(before, minimum).ok_or_else(conflict)?)
+                    }
+                    Some(_) => return Err(conflict()),
+                    None => (r, minimum),
+                });
             }
-            best = Some((r, manual));
+            Ok(best)
+        };
+        match (pick(false)?, pick(true)?) {
+            (Some((official, min)), Some((manual, other))) => {
+                if official.per_100000 != manual.per_100000 {
+                    return Err(conflict());
+                }
+                Ok(Some((
+                    official,
+                    false,
+                    merge_minimum(min, other).ok_or_else(conflict)?,
+                )))
+            }
+            (Some((rate, min)), None) => Ok(Some((rate, false, min))),
+            (None, Some((rate, min))) => Ok(Some((rate, true, min))),
+            (None, None) => Ok(None),
         }
-        Ok(best)
     }
+}
+
+pub(crate) fn merge_minimum(a: Minimum, b: Minimum) -> Option<Minimum> {
+    if a.cents != b.cents
+        || a.inclusive != b.inclusive
+        || (a.defer_advance.is_some()
+            && b.defer_advance.is_some()
+            && a.defer_advance != b.defer_advance)
+    {
+        return None;
+    }
+    Some(Minimum {
+        defer_advance: a.defer_advance.or(b.defer_advance),
+        ..a
+    })
 }
 
 pub(crate) fn rate_issue(code: &str, a: &Asset, scenario: Scenario, year: i32) -> Value {

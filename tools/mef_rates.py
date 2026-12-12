@@ -48,7 +48,10 @@ for entry in manifest["prospetti"]:
         fraction = int(whole) * 1000 + int(decimals.ljust(3, "0"))
         bundle["rates"].append({
             "year": entry["year"], "comune": commune, "scenario": scenario,
-            "per_100000": fraction, "minimum_euros": manifest["minimum_euros"],
+            "per_100000": fraction,
+            **({"minimum": {"cents": manifest["minimum_euros"] * 100, "inclusive": True,
+                             "defer_advance": False}} if commune == "F205"
+               else {"minimum_euros": manifest["minimum_euros"]}),
             **({"requires": ["tenant_main"]} if scenario == "agreed_rent" and commune == "F205" else {}),
             "source": f"{source}{publication} · {manifest['minimum_sources'][commune]}",
         })

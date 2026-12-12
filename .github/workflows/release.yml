@@ -1,0 +1,144 @@
+name: Prerelease portatile
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag di versione esistente
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  FLUTTER_VERSION: '3.50.3'
+  RUST_VERSION: '1.99.0'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Crea o riusa la prerelease
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "IMU Manager $TAG" --notes "Pacchetti portatili Linux e Windows x64, con checksum SHA-256. Copertura IMU ordinaria 2025–2026 e ravvedimento entro i tassi verificati. Prospetti MEF complessi, casi temporali incerti e versamenti tardivi non riconciliati possono richiedere verifica. Il PDF F24 è un’anteprima. Usare i righi fiscali validati disponibili nell’app." || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url
+
+  linux:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          persist-credentials: false
+      - name: Dipendenze e SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libsecret-1-dev
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/imu-flutter"
+          echo "$RUNNER_TEMP/imu-flutter/bin" >> "$GITHUB_PATH"
+      - name: Compila e verifica
+        run: |
+          [[ "$(uname -m)" == x86_64 ]]
+          ./imu build
+          bundle=app/build/linux/x64/release/bundle
+          test -x "$bundle/imu_manager"
+          test -s "$bundle/data/flutter_assets/assets/rules.json"
+          test -s "$bundle/data/flutter_assets/assets/comuni.json"
+          test -s "$bundle/data/flutter_assets/assets/f24-semplificato.png"
+          test -s "$bundle/lib/libimu_ffi.so"
+          test -s "$bundle/lib/libflutter_linux_gtk.so"
+          test -s "$bundle/lib/libsqlite3.so"
+          LD_LIBRARY_PATH="$bundle/lib" ldd "$bundle/imu_manager" "$bundle"/lib/*.so | tee "$RUNNER_TEMP/imu-ldd"
+          ! grep -F 'not found' "$RUNNER_TEMP/imu-ldd"
+          nm -D "$bundle/lib/libimu_ffi.so" | grep -w imu_call_v1
+          cp tools/release-linux.txt "$bundle/AVVIO.txt"
+          tar -czf imu-manager-linux-x64.tar.gz -C "$bundle" .
+          sha256sum imu-manager-linux-x64.tar.gz > imu-manager-linux-x64.tar.gz.sha256
+      - name: Pubblica asset Linux
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" imu-manager-linux-x64.tar.gz imu-manager-linux-x64.tar.gz.sha256 --clobber
+
+  windows:
+    needs: release
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          persist-credentials: false
+      - name: SDK
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set $env:RUST_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git clone --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/imu-flutter"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP/imu-flutter/bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Compila e verifica
+        shell: pwsh
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Runner non x64' }
+          cargo build --locked --release -p imu-ffi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location app
+          flutter build windows --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          $bundle = (Resolve-Path 'app/build/windows/x64/runner/Release').Path
+          $files = @('imu_manager.exe', 'imu_ffi.dll', 'flutter_windows.dll', 'sqlite3.dll',
+                     'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll',
+                     'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/assets/rules.json',
+                     'data/flutter_assets/assets/comuni.json', 'data/flutter_assets/assets/f24-semplificato.png')
+          foreach ($file in $files) {
+            if (!(Test-Path "$bundle/$file") -or (Get-Item "$bundle/$file").Length -le 0) { throw "File assente: $file" }
+          }
+          $program = Start-Process -FilePath "$bundle/imu_manager.exe" -PassThru -WorkingDirectory $bundle
+          Start-Sleep -Seconds 4
+          if ($program.HasExited) { throw "Avvio terminato: $($program.ExitCode)" }
+          Stop-Process -Id $program.Id
+          Copy-Item tools/release-windows.txt "$bundle/AVVIO.txt"
+          Compress-Archive -Path "$bundle/*" -DestinationPath imu-manager-windows-x64.zip
+          $sum = (Get-FileHash imu-manager-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sum  imu-manager-windows-x64.zip" | Set-Content -Encoding ascii imu-manager-windows-x64.zip.sha256
+        env:
+          IMU_DATA_DIR: ${{ runner.temp }}/imu-smoke
+      - name: Pubblica asset Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release upload $env:TAG imu-manager-windows-x64.zip imu-manager-windows-x64.zip.sha256 --clobber

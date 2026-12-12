@@ -32,10 +32,17 @@ DynamicLibrary _library() {
   return DynamicLibrary.open(name);
 }
 
-Future<Json> engine(String op, Json payload) =>
-    Isolate.run(() => _call(op, payload));
+Future<Json> engine(String op, Json payload) => Isolate.run(
+  () => _call(
+    'imu_call_v1',
+    utf8.encode(jsonEncode({'protocol': 1, 'op': op, 'payload': payload})),
+  ),
+);
 
-Json _call(String op, Json payload) {
+Future<String?> pdfText(List<int> data) =>
+    Isolate.run(() => _call('imu_pdf_text_v1', data)['text'] as String?);
+
+Json _call(String symbol, List<int> bytes) {
   final library = _library();
   final version = library.lookupFunction<Uint32 Function(), int Function()>(
     'imu_abi_version',
@@ -45,14 +52,11 @@ Json _call(String op, Json payload) {
       .lookupFunction<
         Int32 Function(Pointer<Uint8>, Size, Pointer<_Buffer>),
         int Function(Pointer<Uint8>, int, Pointer<_Buffer>)
-      >('imu_call_v1');
+      >(symbol);
   final free = library
       .lookupFunction<Void Function(_Buffer), void Function(_Buffer)>(
         'imu_free_v1',
       );
-  final bytes = utf8.encode(
-    jsonEncode({'protocol': 1, 'op': op, 'payload': payload}),
-  );
   final input = malloc<Uint8>(bytes.length);
   final output = calloc<_Buffer>();
   try {

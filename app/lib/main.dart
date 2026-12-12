@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'assets/holdings.dart';
 import 'imu/calculations.dart';
 import 'imu/presentation.dart';
+import 'imu/ravvedimento.dart';
 import 'people/people.dart';
 import 'storage/db.dart';
 
@@ -113,6 +114,7 @@ class _HomeState extends State<Home> {
               PopupMenuItem(value: 'backup', child: Text('Esporta backup')),
               PopupMenuItem(value: 'restore', child: Text('Ripristina backup')),
               PopupMenuItem(value: 'rates', child: Text('Aliquota manuale')),
+              PopupMenuItem(value: 'ravvedimento', child: Text('Ravvedimento')),
               PopupMenuItem(
                 value: 'payment',
                 child: Text('Registra un versamento'),
@@ -254,6 +256,13 @@ class _HomeState extends State<Home> {
       false;
 
   Future<void> storage(String action) async {
+    if (action == 'ravvedimento') {
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => Ravvedimento(archive)),
+      );
+      return;
+    }
     if (action == 'payment') {
       await Navigator.push<bool>(
         context,

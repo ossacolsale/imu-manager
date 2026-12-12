@@ -1,0 +1,190 @@
+use super::{blocked, code_ok, day, invalid, ratio, round_cents, source_ok, Operation, Result};
+use chrono::{Datelike, NaiveDate};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Schedule {
+    pub sanction_percent: u8,
+    pub half_through_days: u8,
+    pub daily_divisor: u8,
+    pub short_through_days: u8,
+    pub short_divisor: u8,
+    pub medium_divisor: u8,
+    pub declaration_divisor: u8,
+    pub later_divisor: u8,
+    pub relaxed_from: NaiveDate,
+    pub years: Vec<Year>,
+    pub source: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Year {
+    year: i32,
+    advance_due: NaiveDate,
+    balance_due: NaiveDate,
+    declaration_due: NaiveDate,
+    interest_per_10000: u16,
+    interest_source: String,
+}
+
+impl Schedule {
+    pub fn valid(&self) -> bool {
+        (1..=100).contains(&self.sanction_percent)
+            && self.daily_divisor > 0
+            && self.daily_divisor <= self.short_through_days
+            && self.short_through_days <= self.half_through_days
+            && self.short_divisor > 0
+            && self.medium_divisor > 0
+            && self.declaration_divisor > 0
+            && self.later_divisor > 0
+            && source_ok(&self.source)
+            && !self.years.is_empty()
+            && self.years.windows(2).all(|p| p[0].year < p[1].year)
+            && self.years.iter().all(|y| {
+                (2025..=2100).contains(&y.year)
+                    && y.advance_due.year() == y.year
+                    && y.balance_due.year() == y.year
+                    && y.advance_due < y.balance_due
+                    && y.declaration_due.year() == y.year + 1
+                    && source_ok(&y.interest_source)
+                    && y.interest_per_10000 <= 10_000
+            })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Input {
+    pub year: i32,
+    pub phase: Operation,
+    pub date: NaiveDate,
+    pub comune: String,
+    pub tributo: String,
+    pub count: u8,
+    pub changed: bool,
+    pub deduction_cents: i64,
+    pub due_cents: i64,
+    pub payments: Vec<Payment>,
+    pub scope_confirmed: bool,
+    pub assessment_notified: bool,
+    pub control_known: bool,
+    #[serde(default)]
+    pub formal_stage: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Payment {
+    pub date: NaiveDate,
+    pub principal_cents: i64,
+    pub settled: bool,
+}
+
+pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
+    if !schedule.valid()
+        || i.due_cents <= 0
+        || i.due_cents > 999_999_999
+        || !(0..=99999).contains(&i.deduction_cents)
+        || !code_ok(&i.comune)
+        || !(1..=99).contains(&i.count)
+        || !matches!(
+            i.tributo.as_str(),
+            "3912" | "3913" | "3914" | "3916" | "3918" | "3925" | "3930"
+        )
+    {
+        return Err(invalid("ravvedimento"));
+    }
+    let y = schedule
+        .years
+        .iter()
+        .find(|y| y.year == i.year)
+        .ok_or_else(|| blocked("unsupported_year", "year", None))?;
+    let due = match i.phase {
+        Operation::Acconto => y.advance_due,
+        Operation::Saldo => y.balance_due,
+        Operation::Annual => return Err(invalid("phase")),
+    };
+    let delay = (i.date - due).num_days();
+    if delay < 1 {
+        return Err(blocked("not_late", "date", None));
+    }
+    if i.assessment_notified || (i.date < schedule.relaxed_from && i.control_known) {
+        return Err(blocked("assessment", "eligibility", None));
+    }
+    // Reduced rates after a formal finding use another schedule.
+    if !i.scope_confirmed || i.formal_stage {
+        return Err(blocked("review_ravvedimento", "eligibility", None));
+    }
+    let mut residual = i.due_cents;
+    for payment in &i.payments {
+        if payment.principal_cents <= 0 || payment.date > i.date || payment.date < day(i.year, 1, 1)
+        {
+            return Err(invalid("payments"));
+        }
+        if payment.date > due && !payment.settled {
+            return Err(blocked("unallocated_late", "payments", None));
+        }
+        residual = residual
+            .checked_sub(payment.principal_cents)
+            .filter(|n| *n >= 0)
+            .ok_or_else(|| blocked("overallocated_ravvedimento", "payments", None))?;
+    }
+    let mut interest = ratio(0, 1);
+    let mut trace = Vec::new();
+    if residual == 0 {
+        return Ok(json!({"status":"ok","due_date":due,"rows":[]}));
+    }
+    let mut cursor = due.succ_opt().unwrap();
+    while cursor <= i.date {
+        let y = schedule
+            .years
+            .iter()
+            .find(|y| y.year == cursor.year())
+            .ok_or_else(|| blocked("missing_interest", "date", None))?;
+        let through = i.date.min(day(y.year, 12, 31));
+        let days = (through - cursor).num_days() + 1;
+        let length = (day(y.year + 1, 1, 1) - day(y.year, 1, 1)).num_days();
+        interest +=
+            ratio(residual, 1) * ratio(i64::from(y.interest_per_10000) * days, 10000 * length);
+        trace.push(json!({"from":cursor,"through":through,"days":days,"source":y.interest_source}));
+        cursor = through.succ_opt().unwrap();
+    }
+    let divisor = if delay <= i64::from(schedule.short_through_days) {
+        schedule.short_divisor
+    } else if delay <= i64::from(schedule.half_through_days) {
+        schedule.medium_divisor
+    } else if i.date <= y.declaration_due {
+        schedule.declaration_divisor
+    } else {
+        schedule.later_divisor
+    };
+    let mut penalty = ratio(residual, 1)
+        * ratio(
+            i64::from(schedule.sanction_percent),
+            100 * i64::from(divisor),
+        );
+    if delay <= i64::from(schedule.half_through_days) {
+        penalty /= ratio(2, 1);
+    }
+    if delay < i64::from(schedule.daily_divisor) {
+        penalty *= ratio(delay, i64::from(schedule.daily_divisor));
+    }
+    let payment = round_cents(&(ratio(residual, 1) + &penalty + &interest), 100)?;
+    if !(100..=999_999_999).contains(&payment) {
+        return Err(blocked("ravvedimento_rounding", "amount", None));
+    }
+    Ok(json!({
+        "status":"ok","due_date":due,"date":i.date,"days":delay,"source":schedule.source,"trace":trace,
+        "principal_cents":residual,"penalty_cents":round_cents(&penalty,1)?,
+        "interest_cents":round_cents(&interest,1)?,"payment_total_cents":payment,
+        "rows":[{
+            "section":"EL","comune":i.comune,"tributo":i.tributo,"year":i.year,"count":i.count,
+            "beneficiary":if i.tributo=="3925" {"stato"} else {"comune"},
+            "acconto":i.phase==Operation::Acconto,"saldo":i.phase==Operation::Saldo,
+            "ravvedimento":true,"changed":i.changed,"payment_cents":payment,"deduction_cents":i.deduction_cents
+        }]
+    }))
+}

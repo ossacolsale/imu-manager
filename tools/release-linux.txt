@@ -1,0 +1,4 @@
+Estrai tutto il pacchetto in una cartella. Avvia ./imu_manager al suo interno.
+Serve un desktop Linux x86-64 compatibile con Ubuntu 24.04 e il runtime GTK 3.
+Dati personali e backup restano sul dispositivo. I dati pubblici MEF richiedono
+una connessione solo per il recupero del prospetto.

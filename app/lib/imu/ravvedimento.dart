@@ -1,0 +1,398 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../assets/holdings.dart';
+import '../native/engine.dart';
+import '../storage/db.dart';
+import 'presentation.dart';
+
+String f24Line(Json row) {
+  String flag(String key) => row[key] == true ? 'Sì' : 'No';
+  final deduction = row['deduction_cents'] as int? ?? 0;
+  return [
+    'Sezione ${row['section']} · Comune ${row['comune']} · Tributo ${row['tributo']} · Anno ${row['year']}',
+    'Beneficiario ${row['beneficiary'] == 'stato' ? 'Stato' : 'Comune'} · Immobili ${row['count']}',
+    'Acconto ${flag('acconto')} · Saldo ${flag('saldo')} · Variati ${flag('changed')} · Ravv. ${flag('ravvedimento')}',
+    if (deduction > 0) 'Detrazione della rata ${euro(deduction)}',
+    'Importo a debito ${euro((row['payment_cents'] ?? row['remaining_cents']) as int)}',
+  ].join('\n');
+}
+
+const _messages = {
+  'not_late':
+      'La data scelta è entro la scadenza ordinaria. Verifica la rata e la data.',
+  'assessment': 'Verifica l’atto con l’ufficio tributi prima di procedere.',
+  'review_ravvedimento':
+      'Verifica le condizioni applicabili con l’ufficio tributi.',
+  'missing_interest':
+      'Il pacchetto non contiene i tassi per tutta la durata del ritardo.',
+  'unallocated_late':
+      'Hai un versamento tardivo da riconciliare. Chiedi al Comune come imputare capitale, sanzioni e interessi.',
+  'overallocated_ravvedimento':
+      'I versamenti superano la rata indicata. Verifica gli importi.',
+  'ravvedimento_rounding':
+      'L’importo arrotondato non è rappresentabile su un rigo F24.',
+  'unsupported_regime': 'Verifica il codice catastale e il regime del Comune.',
+  'invalid_input':
+      'Verifica importo della rata, numero immobili, tributo e date.',
+};
+
+class Ravvedimento extends StatefulWidget {
+  const Ravvedimento(this.archive, {super.key, this.proposal = const {}});
+  final Archive archive;
+  final Json proposal;
+  @override
+  State<Ravvedimento> createState() => _RavvedimentoState();
+}
+
+class _RavvedimentoState extends State<Ravvedimento> {
+  late final people = widget.archive.people();
+  late String? person = widget.proposal['persona'] as String?;
+  late int year = widget.proposal['year'] as int? ?? 2026;
+  late String phase = widget.proposal['phase'] as String? ?? 'acconto';
+  late String code = widget.proposal['comune'] as String? ?? '';
+  late String tributo = widget.proposal['tributo'] as String? ?? '3918';
+  late String principal = widget.proposal['due_cents'] == null
+      ? ''
+      : ((widget.proposal['due_cents'] as int) / 100).toStringAsFixed(2);
+  late String count = widget.proposal['count']?.toString() ?? '';
+  late String deduction =
+      ((widget.proposal['deduction_cents'] as int? ?? 0) / 100).toStringAsFixed(
+        2,
+      );
+  late bool changed = widget.proposal['changed'] == true;
+  bool confirmed = false,
+      notified = false,
+      control = false,
+      formal = false,
+      busy = false;
+  DateTime date = DateTime.now();
+  Json? result, entered;
+  String receipt = '';
+  String? town;
+  late int step = widget.proposal['due_cents'] is int ? 1 : 0;
+
+  void edit(VoidCallback update) => setState(() {
+    update();
+    result = null;
+  });
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Regolarizza un versamento')),
+    body: PageBody(
+      title: switch (step) {
+        0 => 'Quale rata vuoi regolarizzare?',
+        1 => 'Quanto era dovuto?',
+        _ => 'Puoi regolarizzare il versamento?',
+      },
+      caption: step == 1
+          ? 'Parti dalla rata originaria. Sottraiamo il capitale dei versamenti registrati.'
+          : null,
+      action: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (step > 0)
+            OutlinedButton(
+              onPressed: busy ? null : () => edit(() => step--),
+              child: const Text('Indietro'),
+            ),
+          if (step < 2)
+            FilledButton(
+              onPressed:
+                  busy ||
+                      person == null ||
+                      code.isEmpty ||
+                      (step == 1 &&
+                          ((decimal(principal) ?? 0) < 1 ||
+                              (int.tryParse(count) ?? 0) < 1))
+                  ? null
+                  : () => edit(() => step++),
+              child: const Text('Continua'),
+            ),
+        ],
+      ),
+      child: Panel(
+        children: [
+          if (step == 0) ...[
+            FutureBuilder(
+              future: people,
+              builder: (_, snapshot) => DropdownButtonFormField<String>(
+                initialValue: person,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Persona'),
+                items: [
+                  for (final p in snapshot.data ?? <Json>[])
+                    DropdownMenuItem(
+                      value: p['id'] as String,
+                      child: Text('${p['first']} ${p['last']}'),
+                    ),
+                ],
+                onChanged: busy ? null : (v) => edit(() => person = v),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: 145,
+                  child: DropdownButtonFormField<int>(
+                    initialValue: year,
+                    decoration: const InputDecoration(labelText: 'Anno'),
+                    items: [
+                      for (final y in [2026, 2025])
+                        DropdownMenuItem(value: y, child: Text('$y')),
+                    ],
+                    onChanged: busy ? null : (v) => edit(() => year = v!),
+                  ),
+                ),
+                SizedBox(
+                  width: 145,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: phase,
+                    decoration: const InputDecoration(labelText: 'Rata'),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'acconto',
+                        child: Text('Acconto'),
+                      ),
+                      DropdownMenuItem(value: 'saldo', child: Text('Saldo')),
+                    ],
+                    onChanged: busy ? null : (v) => edit(() => phase = v!),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: busy ? null : pickComune,
+              child: Text(town ?? (code.isEmpty ? 'Scegli il Comune' : code)),
+            ),
+
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: tributo,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Tributo'),
+              items: [
+                for (final e in imuTributes.entries)
+                  DropdownMenuItem(
+                    value: e.key,
+                    child: Text('${e.key} · ${e.value}'),
+                  ),
+              ],
+              onChanged: busy ? null : (v) => edit(() => tributo = v!),
+            ),
+          ],
+          if (step == 1) ...[
+            input(
+              'Rata originaria in euro',
+              value: principal,
+              number: true,
+              help:
+                  'Indica la rata al lordo dei versamenti già registrati per quella rata.',
+              set: (v) => edit(() => principal = v),
+            ),
+            input(
+              'Numero di immobili per questo tributo',
+              value: count,
+              number: true,
+              set: (v) => edit(() => count = v),
+            ),
+            if (tributo == '3912')
+              input(
+                'Detrazione della rata in euro',
+                value: deduction,
+                number: true,
+                set: (v) => edit(() => deduction = v),
+              ),
+            CheckboxListTile(
+              value: changed,
+              title: const Text('Immobili variati'),
+              onChanged: busy ? null : (v) => edit(() => changed = v!),
+            ),
+            ListTile(
+              title: const Text('Quando paghi?'),
+              subtitle: Text(civil(date)),
+              trailing: const Icon(Icons.calendar_today_outlined),
+              onTap: busy ? null : chooseDate,
+            ),
+          ],
+          if (step == 2) ...[
+            CheckboxListTile(
+              value: notified,
+              title: const Text(
+                'Ho ricevuto un atto di liquidazione o accertamento',
+              ),
+              onChanged: busy ? null : (v) => edit(() => notified = v!),
+            ),
+            CheckboxListTile(
+              value: control,
+              title: const Text('Sono a conoscenza di un controllo in corso'),
+              onChanged: busy ? null : (v) => edit(() => control = v!),
+            ),
+            CheckboxListTile(
+              value: formal,
+              title: const Text(
+                'Ho ricevuto una constatazione o uno schema d’atto',
+              ),
+              onChanged: busy ? null : (v) => edit(() => formal = v!),
+            ),
+            CheckboxListTile(
+              value: confirmed,
+              title: const Text(
+                'Ho verificato rata, versamenti, scadenza e condizioni del Comune',
+              ),
+              subtitle: const Text(
+                'Registra prima i pagamenti già eseguiti. Verifica eventuali proroghe o disposizioni particolari.',
+              ),
+              onChanged: busy ? null : (v) => edit(() => confirmed = v!),
+            ),
+            FilledButton(
+              onPressed: busy || person == null ? null : calculate,
+              child: const Text('Calcola ravvedimento'),
+            ),
+            if (result case final Json preview) ...[
+              const SizedBox(height: 16),
+              if (preview['status'] != 'ok')
+                Text(
+                  _messages[(preview['diagnostic'] as Json)['code']] ??
+                      'Verifica i dati con l’ufficio tributi.',
+                )
+              else if ((preview['rows'] as List).isEmpty)
+                const Text('Il capitale della rata risulta già riconciliato.')
+              else ...[
+                Text(
+                  'Scadenza ${preview['due_date']} · ${preview['days']} giorni di ritardo',
+                ),
+                Text(
+                  'Imposta ${euro(preview['principal_cents'] as int)} · Sanzione ${euro(preview['penalty_cents'] as int)} · Interessi ${euro(preview['interest_cents'] as int)}',
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  f24Line((preview['rows'] as List).single as Json),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : copy,
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copia rigo F24'),
+                ),
+                if (!date.isAfter(DateTime.now())) ...[
+                  input(
+                    'Riferimento alla quietanza',
+                    set: (v) => receipt = v.trim(),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy ? null : register,
+                    child: const Text('Registra il pagamento eseguito'),
+                  ),
+                ],
+              ],
+            ],
+          ],
+        ],
+      ),
+    ),
+  );
+
+  Future<void> pickComune() async {
+    final comune = await chooseComune(context, widget.archive);
+    if (comune == null || !mounted) return;
+    edit(() {
+      code = comune['code'] as String;
+      town = comune['name'] as String;
+    });
+  }
+
+  Future<void> copy() async {
+    setState(() => busy = true);
+    try {
+      final current = await widget.archive.previewRavvedimento(
+        person!,
+        entered!,
+      );
+      if (current['status'] != 'ok' ||
+          current['payment_total_cents'] != result?['payment_total_cents'] ||
+          current['principal_cents'] != result?['principal_cents']) {
+        throw StateError(
+          'Il prospetto è cambiato. Calcola di nuovo il ravvedimento.',
+        );
+      }
+      final row = (current['rows'] as List).single as Json;
+      await Clipboard.setData(
+        ClipboardData(
+          text: '${f24Line(row)}\nData prevista ${current['date']}',
+        ),
+      );
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Rigo F24 copiato.')));
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> chooseDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: date,
+      firstDate: DateTime(2025),
+      lastDate: DateTime(2030),
+    );
+    if (picked != null && mounted) edit(() => date = picked);
+  }
+
+  Future<void> calculate() async {
+    setState(() => busy = true);
+    try {
+      final input = <String, dynamic>{
+        'year': year,
+        'phase': phase,
+        'date': civil(date),
+        'comune': code,
+        'tributo': tributo,
+        'count': int.tryParse(count) ?? 0,
+        'changed': changed,
+        'deduction_cents': tributo == '3912' ? decimal(deduction) ?? -1 : 0,
+        'due_cents': decimal(principal) ?? 0,
+        'scope_confirmed': confirmed,
+        'assessment_notified': notified,
+        'control_known': control,
+        'formal_stage': formal,
+      };
+      final preview = await widget.archive.previewRavvedimento(person!, input);
+      if (mounted)
+        setState(() {
+          entered = input;
+          result = preview;
+        });
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> register() async {
+    setState(() => busy = true);
+    try {
+      await widget.archive.registerRavvedimento(
+        person!,
+        entered!,
+        result!,
+        receipt,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+}

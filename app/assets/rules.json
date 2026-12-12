@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "id": "it.imu.2025-2026.2",
+  "id": "it.imu.2025-2026.3",
   "years": [
     2025,
     2026
@@ -10,202 +10,298 @@
       "year": 2024,
       "comune": "F205",
       "per_100000": 1140,
-      "minimum_euros": 12,
       "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
-      "scenario": "ordinary"
+      "scenario": "ordinary",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "per_100000": 730,
-      "minimum_euros": 12,
       "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
       "scenario": "agreed_rent",
       "requires": [
         "tenant_main"
-      ]
+      ],
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "per_100000": 1040,
-      "minimum_euros": 12,
       "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
-      "scenario": "free_rent"
+      "scenario": "free_rent",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "scenario": "main_home",
       "per_100000": 680,
-      "minimum_euros": 12,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "scenario": "productive_d",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "scenario": "farmland",
       "per_100000": 1060,
-      "minimum_euros": 12,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "scenario": "building_land",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2024,
       "comune": "F205",
       "scenario": "rural",
       "per_100000": 100,
-      "minimum_euros": 12,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39"
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "main_home",
       "per_100000": 680,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "rural",
       "per_100000": 100,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "productive_d",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "farmland",
       "per_100000": 1060,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "building_land",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "ordinary",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "agreed_rent",
       "per_100000": 730,
-      "minimum_euros": 12,
       "requires": [
         "tenant_main"
       ],
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
       "comune": "F205",
       "scenario": "free_rent",
       "per_100000": 1040,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "main_home",
       "per_100000": 680,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "rural",
       "per_100000": 100,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "productive_d",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "farmland",
       "per_100000": 1060,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "building_land",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "ordinary",
       "per_100000": 1140,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "agreed_rent",
       "per_100000": 730,
-      "minimum_euros": 12,
       "requires": [
         "tenant_main"
       ],
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2026,
       "comune": "F205",
       "scenario": "free_rent",
       "per_100000": 1040,
-      "minimum_euros": 12,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento"
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
     },
     {
       "year": 2025,
@@ -532,5 +628,35 @@
       },
       "source": "https://www.normattiva.it/eli/id/2020/12/30/20G00202/ORIGINAL · art. 1 comma 48 · https://www.comune.arenzano.ge.it/novita/notizie/novita_328.html"
     }
-  ]
+  ],
+  "ravvedimento": {
+    "sanction_percent": 25,
+    "half_through_days": 90,
+    "daily_divisor": 15,
+    "short_through_days": 30,
+    "short_divisor": 10,
+    "medium_divisor": 9,
+    "declaration_divisor": 8,
+    "later_divisor": 7,
+    "relaxed_from": "2026-08-12",
+    "source": "D.Lgs. 471/1997 art. 13; D.Lgs. 472/1997 art. 13; D.Lgs. 147/2026 art. 12; https://www.gazzettaufficiale.it/eli/id/2026/09/04/26A04701/sg",
+    "years": [
+      {
+        "year": 2025,
+        "advance_due": "2025-06-16",
+        "balance_due": "2025-12-16",
+        "declaration_due": "2026-06-30",
+        "interest_per_10000": 200,
+        "interest_source": "https://www.gazzettaufficiale.it/eli/id/2024/12/16/24A06721/sg"
+      },
+      {
+        "year": 2026,
+        "advance_due": "2026-06-16",
+        "balance_due": "2026-12-16",
+        "declaration_due": "2027-06-30",
+        "interest_per_10000": 160,
+        "interest_source": "https://www.gazzettaufficiale.it/eli/id/2025/12/13/25A06705/sg"
+      }
+    ]
+  }
 }
