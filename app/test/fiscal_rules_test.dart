@@ -37,58 +37,126 @@ void main() {
     expect(updated.defaultPhase(january), 'acconto');
   });
 
-  final signedPath = Platform.environment['IMU_TEST_FISCAL_PACK'];
   test(
-    'Attivazione firmata, rifiuto alterazioni, riapertura e ripristino',
+    'Controlli automatici distanziati, cambio anno e archivio offline',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'imu-rules-test-',
+        'imu-rules-auto-',
       );
-      final other = await Directory.systemTemp.createTemp('imu-rules-restore-');
+      final archive = await Archive.open(directory);
       addTearDown(() async {
+        await archive.close();
         await directory.delete(recursive: true);
-        await other.delete(recursive: true);
       });
-      final invalid = Uint8List.fromList(
-        utf8.encode('{"payload":"","sha256":"0","signature":""}'),
-      );
-      final store = FiscalRuleStore(directory);
-      await expectLater(store.verify(invalid), throwsStateError);
-
-      if (signedPath == null) return;
-      final source = await File(signedPath).readAsBytes();
-      var archive = await Archive.open(directory);
-      await archive.installFiscalRules(source);
-      expect(archive.rules.version, 1);
-      await expectLater(archive.installFiscalRules(source), throwsStateError);
-      final altered = jsonDecode(utf8.decode(source)) as Json;
-      altered['signature'] = base64Encode(List.filled(64, 0));
-      await expectLater(
-        archive.installFiscalRules(
-          Uint8List.fromList(utf8.encode(jsonEncode(altered))),
-        ),
-        throwsStateError,
-      );
-      expect(archive.rules.version, 1);
-      final newerPath = Platform.environment['IMU_TEST_FISCAL_PACK_NEWER'];
-      final expectedVersion = newerPath == null ? 1 : 2;
-      if (newerPath != null) {
-        await archive.installFiscalRules(await File(newerPath).readAsBytes());
-        await expectLater(archive.installFiscalRules(source), throwsStateError);
+      final december = DateTime(2026, 12, 31, 20);
+      var attempts = 0;
+      Future<Uint8List?> offline() async {
+        attempts++;
+        throw const SocketException('Prova offline');
       }
-      await archive.close();
-      archive = await Archive.open(directory);
-      expect(archive.rules.years, [2026, 2025]);
-      expect(archive.rules.version, expectedVersion);
-      final backup = await archive.backup();
-      await archive.close();
 
-      final target = await Archive.open(other);
-      final restored = await target.restore(backup);
-      expect(restored.rules.version, expectedVersion);
-      expect(await restored.fiscalStore.files(), hasLength(expectedVersion));
-      expect(restored.rules.supportsYear(2027), isFalse);
-      await restored.close();
+      await expectLater(
+        archive.checkFiscalUpdates(now: december, download: offline),
+        throwsA(isA<SocketException>()),
+      );
+      expect(
+        await archive.checkFiscalUpdates(
+          now: DateTime(2026, 12, 31, 23),
+          download: offline,
+        ),
+        isNull,
+      );
+      await expectLater(
+        archive.checkFiscalUpdates(
+          now: DateTime(2027, 1, 1),
+          download: offline,
+        ),
+        throwsA(isA<SocketException>()),
+      );
+      expect(
+        await archive.checkFiscalUpdates(
+          now: DateTime(2027, 1, 1, 5),
+          download: offline,
+        ),
+        isNull,
+      );
+      await archive.setAutomaticFiscalUpdates(false);
+      expect(
+        await archive.checkFiscalUpdates(
+          now: DateTime(2027, 1, 3),
+          download: offline,
+        ),
+        isNull,
+      );
+      expect(attempts, 2);
+      expect(await archive.lastFiscalCheck(), isNull);
+      expect(archive.rules.supportsYear(2026), isTrue);
+      expect(archive.rules.supportsYear(2027), isFalse);
     },
   );
+
+  final signedPath = Platform.environment['IMU_TEST_FISCAL_PACK'];
+  final newerPath = Platform.environment['IMU_TEST_FISCAL_PACK_NEWER'];
+  final incompatiblePath =
+      Platform.environment['IMU_TEST_FISCAL_PACK_INCOMPATIBLE'];
+  test('Firma, aggiornamento, rifiuto del downgrade e ripristino', () async {
+    final directory = await Directory.systemTemp.createTemp('imu-rules-test-');
+    final other = await Directory.systemTemp.createTemp('imu-rules-restore-');
+    addTearDown(() async {
+      await directory.delete(recursive: true);
+      await other.delete(recursive: true);
+    });
+    final invalid = Uint8List.fromList(
+      utf8.encode('{"payload":"","sha256":"0","signature":""}'),
+    );
+    final store = FiscalRuleStore(directory);
+    await expectLater(store.verify(invalid), throwsStateError);
+
+    if (signedPath == null || newerPath == null) return;
+    final official = await File(signedPath).readAsBytes();
+    final newer = await File(newerPath).readAsBytes();
+    expect((await store.verify(official)).version, bundledFiscalVersion);
+    var archive = await Archive.open(directory);
+    expect(archive.rules.version, bundledFiscalVersion);
+    final altered = jsonDecode(utf8.decode(newer)) as Json;
+    altered['signature'] = base64Encode(List.filled(64, 0));
+    await expectLater(
+      archive.installFiscalRules(
+        Uint8List.fromList(utf8.encode(jsonEncode(altered))),
+      ),
+      throwsStateError,
+    );
+    expect(archive.rules.version, bundledFiscalVersion);
+    if (incompatiblePath != null) {
+      await expectLater(
+        archive.installFiscalRules(await File(incompatiblePath).readAsBytes()),
+        throwsStateError,
+      );
+    }
+    final activeBefore = archive.rules;
+    final installed = await archive.checkFiscalUpdates(
+      now: DateTime(2026, 12, 20),
+      download: () async => newer,
+    );
+    expect(installed?.version, bundledFiscalVersion + 1);
+    expect(activeBefore.version, bundledFiscalVersion);
+    expect(activeBefore.supportsYear(2027), isFalse);
+    expect(installed?.supportsYear(2027), isTrue);
+    expect(await archive.lastFiscalCheck(), startsWith('2026-12-'));
+    await expectLater(archive.installFiscalRules(official), throwsStateError);
+    await expectLater(archive.installFiscalRules(newer), throwsStateError);
+    await archive.close();
+    archive = await Archive.open(directory);
+    expect(archive.rules.years, [2027, 2026, 2025]);
+    expect(archive.rules.version, bundledFiscalVersion + 1);
+    final backup = await archive.backup();
+    await archive.close();
+
+    final target = await Archive.open(other);
+    final restored = await target.restore(backup);
+    expect(restored.rules.version, bundledFiscalVersion + 1);
+    expect(await restored.fiscalStore.files(), hasLength(1));
+    expect(restored.rules.supportsYear(2027), isTrue);
+    await restored.close();
+  });
 }

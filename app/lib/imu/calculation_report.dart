@@ -98,6 +98,7 @@ const _reliefs = {
   'it.740.principale': 'Abitazione principale esente',
   'it.759.categorie-e': 'Esenzione per categoria catastale',
   'it.758.terreno-esente': 'Terreno agricolo esente',
+  'it.758.delimitazione': 'Terreno agricolo esente',
   'it.759.occupazione-abusiva': 'Esenzione per occupazione abusiva',
   'it.747.storico': 'Interesse storico o artistico',
   'it.747.inagibile': 'Fabbricato inagibile e inutilizzato',
@@ -115,7 +116,7 @@ class _ReportBuilder {
   late final hasAdvance = operation != 'annual';
   late final hasAnnual = operation != 'acconto';
   late final hasBalance = operation == 'saldo';
-  late final complete = result['detail_version'] == 1;
+  late final complete = [1, 2].contains(result['detail_version']);
   late final rows = _rows(result['rows']);
   late final settlements = {
     for (final row in rows)
@@ -169,6 +170,9 @@ class _ReportBuilder {
               (entries[trib] ??= _Contribution()).add(
                 isAdvance,
                 _Exact.from(part['gross_cents'] as Json),
+                (part['deduction_cents'] as Json?) == null
+                    ? null
+                    : _Exact.from(part['deduction_cents'] as Json),
               );
               (contributors[trib] ??= {}).add(id);
             }
@@ -204,6 +208,11 @@ class _ReportBuilder {
         final individual = contributors[trib]?.length == 1;
         final account = row?['settlement'] as Json?;
         _Exact afterDeduction(String phase, _Exact gross) {
+          final attributed = phase == 'annual'
+              ? money.annualDeduction
+              : money.advanceDeduction;
+          if (attributed != null) return gross - attributed;
+          if (result['detail_version'] == 2) return gross;
           final calculation = account?[phase] as Json?;
           final deduction = calculation?['deduction_cents'] as Json?;
           return positiveContributions[(trib, phase)] == 1 &&
@@ -232,13 +241,15 @@ class _ReportBuilder {
               : null,
           annual: hasAnnual ? annual.cents : null,
         );
-        final sharedDeduction = ['advance', 'annual'].any((phase) {
-          final deduction =
-              (account?[phase] as Json?)?['deduction_cents'] as Json?;
-          return (positiveContributions[(trib, phase)] ?? 0) > 1 &&
-              deduction != null &&
-              deduction['n'] != '0';
-        });
+        final sharedDeduction =
+            result['detail_version'] != 2 &&
+            ['advance', 'annual'].any((phase) {
+              final deduction =
+                  (account?[phase] as Json?)?['deduction_cents'] as Json?;
+              return (positiveContributions[(trib, phase)] ?? 0) > 1 &&
+                  deduction != null &&
+                  deduction['n'] != '0';
+            });
         final notes = [
           if (hasBalance && amounts.balance != null && !allocated)
             'Saldo teorico',
@@ -430,6 +441,7 @@ class _ReportBuilder {
   }
 
   String _relief(Json step, Json? property) {
+    if (step['rate_per_100000'] == 0) return 'Aliquota comunale zero';
     final mapped = (step['rule'] as String? ?? '')
         .split(', ')
         .map((id) => _reliefs[id])
@@ -634,12 +646,17 @@ class _ReportBuilder {
 class _Contribution {
   _Exact advance = _Exact.zero;
   _Exact annual = _Exact.zero;
+  _Exact? advanceDeduction, annualDeduction;
 
-  void add(bool first, _Exact value) {
+  void add(bool first, _Exact value, _Exact? deduction) {
     if (first) {
       advance += value;
+      if (deduction != null)
+        advanceDeduction = (advanceDeduction ?? _Exact.zero) + deduction;
     } else {
       annual += value;
+      if (deduction != null)
+        annualDeduction = (annualDeduction ?? _Exact.zero) + deduction;
     }
   }
 }

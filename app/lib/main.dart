@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:async';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'assets/holdings.dart';
 import 'imu/calculations.dart';
 import 'imu/actions_menu.dart';
+import 'imu/civil_input.dart';
 import 'imu/presentation.dart';
 import 'imu/ravvedimento.dart';
 import 'people/people.dart';
@@ -106,10 +107,81 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with WidgetsBindingObserver {
   late Archive archive = widget.archive;
   int selected = 0;
   bool busy = false;
+  Timer? _yearTimer;
+  late int _calendarYear;
+
+  @override
+  void initState() {
+    super.initState();
+    _calendarYear = DateTime.now().year;
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.preferences == null) return;
+      unawaited(_automaticCheck());
+      _scheduleNewYear();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _yearTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.preferences != null) {
+      _checkNewYear();
+      _scheduleNewYear();
+    }
+  }
+
+  void _scheduleNewYear() {
+    _yearTimer?.cancel();
+    final now = DateTime.now();
+    _yearTimer = Timer(DateTime(now.year + 1).difference(now), () {
+      _checkNewYear();
+      _scheduleNewYear();
+    });
+  }
+
+  void _checkNewYear() {
+    final year = DateTime.now().year;
+    if (_calendarYear == year) return;
+    setState(() => _calendarYear = year);
+    if (!archive.rules.supportsYear(year)) unawaited(_automaticCheck());
+  }
+
+  Future<void> _automaticCheck() async {
+    final target = archive;
+    try {
+      final changed = await target.checkFiscalUpdates();
+      if (changed != null && mounted && identical(target, archive)) {
+        setState(() {});
+        _notifyFiscalUpdate(changed);
+      }
+    } on Exception {
+      // Startup remains usable when the official channel is offline.
+    } on StateError {
+      // An invalid update leaves the current signed rules active.
+    }
+  }
+
+  void _notifyFiscalUpdate(FiscalRules rules) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Regole fiscali v${rules.version} · annualità ${rules.years.reversed.join(', ')}',
+        ),
+      ),
+    );
+  }
+
   static const labels = ['Inizio', 'Persone', 'Immobili', 'Calcolo', 'Storico'];
   static const icons = [
     Icons.space_dashboard_outlined,
@@ -325,26 +397,47 @@ class _HomeState extends State<Home> {
   );
 
   Future<void> updateFiscalRules() async {
+    var automatic = await archive.automaticFiscalUpdates();
+    final previous = await archive.lastFiscalCheck();
+    if (!mounted) return;
     final source = await showDialog<String>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Aggiorna regole fiscali'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'file'),
-            child: const Text('Importa pacchetto JSON'),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'github'),
-            child: const Text('Cerca sul GitHub ufficiale'),
-          ),
-        ],
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SimpleDialog(
+          title: const Text('Aggiorna regole fiscali'),
+          children: [
+            ListTile(
+              title: Text('Versione attiva ${archive.rules.version}'),
+              subtitle: Text(
+                previous == null
+                    ? 'Ultimo controllo riuscito · —'
+                    : 'Ultimo controllo riuscito · ${displayDate(civil(DateTime.parse(previous).toLocal()))}',
+              ),
+            ),
+            SwitchListTile(
+              title: const Text('Aggiornamenti automatici'),
+              value: automatic,
+              onChanged: (enabled) async {
+                await archive.setAutomaticFiscalUpdates(enabled);
+                if (context.mounted) update(() => automatic = enabled);
+              },
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'file'),
+              child: const Text('Importa pacchetto JSON'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'github'),
+              child: const Text('Cerca sul GitHub ufficiale'),
+            ),
+          ],
+        ),
       ),
     );
     if (source == null || !mounted) return;
     setState(() => busy = true);
     try {
-      final Uint8List? bytes;
+      final FiscalRules? changed;
       if (source == 'file') {
         final file = await openFile(
           acceptedTypeGroups: const [
@@ -358,22 +451,24 @@ class _HomeState extends State<Home> {
         if (await file.length() > FiscalRuleStore.maxBytes) {
           throw StateError('Pacchetto fiscale troppo grande.');
         }
-        bytes = await file.readAsBytes();
+        await archive.installFiscalRules(await file.readAsBytes());
+        changed = archive.rules;
       } else {
-        bytes = await archive.fiscalStore.download();
+        changed = await archive.checkFiscalUpdates(automatic: false);
       }
-      if (bytes != null) await archive.installFiscalRules(bytes);
       if (!mounted) return;
-      if (bytes != null) setState(() => selected = 0);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            bytes == null
-                ? 'Nessun aggiornamento disponibile sul GitHub del progetto.'
-                : 'Regole fiscali aggiornate. Annualità ${archive.rules.years.reversed.join(', ')}.',
+      if (changed != null) {
+        setState(() => selected = 0);
+        _notifyFiscalUpdate(changed);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Nessun aggiornamento disponibile sul GitHub del progetto.',
+            ),
           ),
-        ),
-      );
+        );
+      }
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {
@@ -452,11 +547,13 @@ class _HomeState extends State<Home> {
           builder: (_) => ArchiveSettings(widget.preferences!, archive),
         ),
       );
-      if (next != null && mounted)
+      if (next != null && mounted) {
         setState(() {
           archive = next;
           selected = 0;
         });
+        unawaited(_automaticCheck());
+      }
       return;
     }
     if (action == 'batch') {
@@ -525,11 +622,13 @@ class _HomeState extends State<Home> {
         if (await file.length() > 100 * 1024 * 1024)
           throw StateError('Backup troppo grande.');
         final next = await archive.restore(await file.readAsBytes());
-        if (mounted)
+        if (mounted) {
           setState(() {
             archive = next;
             selected = 0;
           });
+          unawaited(_automaticCheck());
+        }
       }
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(

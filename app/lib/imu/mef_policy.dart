@@ -11,6 +11,14 @@ class MefPolicy {
 
   DateTime get approveBy => DateTime.parse(data['approve_by'] as String);
   DateTime get publishBy => DateTime.parse(data['publish_by'] as String);
+  DateTime? get safeguardBy =>
+      DateTime.tryParse(data['safeguard_by'] as String? ?? '');
+  Json? safeguard(String code, String digest) =>
+      (data['safeguards'] as List? ?? [])
+          .cast<Json>()
+          .where((e) => e['comune'] == code && e['prospect_sha256'] == digest)
+          .firstOrNull;
+  Json? reviewed(String code) => (data['reviewed'] as Json?)?[code] as Json?;
   DateTime? get deferredApproveBy =>
       DateTime.tryParse(data['deferred_approve_by'] as String? ?? '');
   List<String> get deferredProvinces =>
@@ -28,9 +36,16 @@ class MefPolicy {
       final year = int.tryParse(entry.key);
       final value = entry.value;
       if (year == null || !years.contains(year) || value is! Json) invalid();
-      for (final key in ['approve_by', 'publish_by', 'deferred_approve_by']) {
+      for (final key in [
+        'approve_by',
+        'publish_by',
+        'deferred_approve_by',
+        'safeguard_by',
+      ]) {
         final date = value[key];
-        if (key == 'deferred_approve_by' && date == null) continue;
+        if (['deferred_approve_by', 'safeguard_by'].contains(key) &&
+            date == null)
+          continue;
         if (date is! String ||
             parseDate(date) != date ||
             !date.startsWith('$year-'))
@@ -42,6 +57,65 @@ class MefPolicy {
       final fallback = value['fallback_source'];
       final link = fallback is String ? Uri.tryParse(fallback) : null;
       final provinces = value['deferred_provinces'];
+      final safeguards = value['safeguards'];
+      final reviewed = value['reviewed'];
+      if (reviewed != null &&
+          (reviewed is! Json ||
+              reviewed.entries.any((item) {
+                final entry = item.value;
+                if (!RegExp(r'^[A-Z][0-9]{3}$').hasMatch(item.key) ||
+                    entry is! Json)
+                  return true;
+                final checked = entry['checked_on'];
+                final source = Uri.tryParse('${entry['source']}');
+                final reviews = entry['restrictions'];
+                return checked is! String ||
+                    parseDate(checked) != checked ||
+                    !DateTime.parse(checked).isAfter(policy.publishBy) ||
+                    source?.host != 'www1.finanze.gov.it' ||
+                    source?.scheme != 'https' ||
+                    !RegExp(r'^[a-f0-9]{64}$').hasMatch('${entry['sha256']}') ||
+                    reviews is! List ||
+                    reviews.any(
+                      (r) =>
+                          r is! Json ||
+                          ![
+                            '*',
+                            'ordinary',
+                            'agreed_rent',
+                            'free_rent',
+                            'loan',
+                            'main_home',
+                            'rural',
+                            'productive_d',
+                            'farmland',
+                            'building_land',
+                          ].contains(r['scenario']) ||
+                          r['reason'] is! String ||
+                          (r['categories'] != null &&
+                              (r['categories'] is! List ||
+                                  (r['categories'] as List).any(
+                                    (c) => c is! String,
+                                  ))),
+                    );
+              })))
+        invalid();
+      if (safeguards != null &&
+          (policy.safeguardBy == null ||
+              safeguards is! List ||
+              safeguards.any(
+                (e) =>
+                    e is! Json ||
+                    !RegExp(r'^[A-Z][0-9]{3}$').hasMatch('${e['comune']}') ||
+                    !RegExp(
+                      r'^[a-f0-9]{64}$',
+                    ).hasMatch('${e['prospect_sha256']}') ||
+                    e['title'] != 'tuel_193_3' ||
+                    e['source'] is! String ||
+                    Uri.tryParse(e['source'] as String)?.scheme != 'https',
+              ))) {
+        invalid();
+      }
       if (policy.approveBy.isAfter(policy.publishBy) ||
           (value.containsKey('deferred_approve_by') != (provinces != null)) ||
           (policy.deferredApproveBy?.isAfter(policy.publishBy) ?? false) ||

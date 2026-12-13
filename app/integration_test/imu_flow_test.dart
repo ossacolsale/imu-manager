@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imu_manager/main.dart';
 import 'package:imu_manager/imu/calculations.dart';
+import 'package:imu_manager/imu/mef.dart';
 import 'package:imu_manager/imu/mef_parser.dart';
 import 'package:imu_manager/native/engine.dart';
 import 'package:imu_manager/reports/documents.dart';
@@ -554,7 +555,21 @@ void main() {
         true,
         DateTime(2026, 12, 12),
       );
-      final outcome = await engine('calculate', current);
+      expect(
+        (await engine('calculate', current))['diagnostic']['code'],
+        'unknown_farmland_exemption',
+      );
+      final ownership = (await db.titles(
+        assetId,
+      )).singleWhere((t) => t['right_type'] == 'ownership');
+      await db.saveHolding(agrumeto, {
+        ...ownership,
+        'farmland_exemption': false,
+      }, replace: ownership['id'] as String);
+      final outcome = await engine(
+        'calculate',
+        await db.assemble(ada, 2026, 'annual', true, DateTime(2026, 12, 12)),
+      );
       expect(outcome['remaining_cents'], 4600, reason: jsonEncode(outcome));
       final uncertain = await db.assemble(
         ada,
@@ -685,7 +700,7 @@ void main() {
             ..remove('regulation');
           await local.writeAsString(jsonEncode(previous));
           final updated = (await db.mef.cached(year, 'A028'))!;
-          expect(updated['parser_version'], 3);
+          expect(updated['parser_version'], mefParserVersion);
           expect(mefRate(updated, 'ordinary', 'C/2'), 1060);
           expect(mefRate(updated, 'productive_d', 'D/3'), 760);
           expect(mefRate(updated, 'ordinary', 'C/1'), isNull);

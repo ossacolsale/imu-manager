@@ -59,6 +59,11 @@ const diagnostics = {
   'advance_payments_missing':
       'Registra l’acconto pagato oppure scegli la modalità che corrisponde al tuo caso.',
   'missing_rate': 'Manca un’aliquota per la fattispecie locale.',
+  'missing_rate_condition':
+      'Completa il dato richiesto dal prospetto comunale.',
+  'unknown_farmland_exemption': 'Verifica se il terreno agricolo è esente.',
+  'unresolved_mef_rule':
+      'Il prospetto MEF richiede una verifica per questa fattispecie.',
   'missing_previous_rate':
       'Serve l’aliquota dell’anno precedente per verificare l’acconto.',
   'rate_conflict': 'Le aliquote o le rispettive soglie non concordano.',
@@ -242,9 +247,10 @@ class _CalculateState extends State<Calculate> {
               ListTile(
                 title: Text(outcome['name'] as String),
                 subtitle: Text(
-                  outcome['remaining'] is int
-                      ? euro(outcome['remaining'] as int)
-                      : 'Saldo da verificare',
+                  (outcome['simulation'] == true ? 'Simulazione · ' : '') +
+                      (outcome['remaining'] is int
+                          ? euro(outcome['remaining'] as int)
+                          : 'Saldo da verificare'),
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => showResult(outcome['saved'] as Json),
@@ -337,6 +343,7 @@ class _CalculateState extends State<Calculate> {
     subtitle: Text(
       [
         if (d['label'] case final String label) label,
+        if (d['rate'] case {'mef_condition': final String condition}) condition,
         if (d['rate'] case {'mef_status': final String status})
           mefMessages[status] ?? '',
       ].join(' · '),
@@ -348,7 +355,8 @@ class _CalculateState extends State<Calculate> {
   );
 
   Future<void> fix(Json d) async {
-    if (d['rate'] case final Json rate) {
+    if (d['rate'] case final Json rate
+        when d['code'] != 'missing_rate_condition') {
       final result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
@@ -387,6 +395,8 @@ class _CalculateState extends State<Calculate> {
                 asset: selected,
                 previous: period,
                 taxYear: year,
+                fiscalCondition: d['condition'] as String?,
+                farmlandTerritory: d['territory'] as String?,
                 eventQuestion: code == 'transfer_tie',
                 entryStep: switch (code) {
                   'unsupported_right' => 2,
@@ -437,6 +447,7 @@ class _CalculateState extends State<Calculate> {
       final labels = {for (final p in properties) p['id']: p['label']};
       final batch = <Json>[];
       final attempts = <(int, String), Json>{};
+      final active = widget.archive.rules;
       for (final p in selected) {
         final id = p['id'] as String;
         final name = '${p['first']} ${p['last']}';
@@ -450,11 +461,12 @@ class _CalculateState extends State<Calculate> {
             date,
             phase == 'saldo' || paymentsConfirmed,
             attempts,
+            fiscalRules: active,
             advanceMode: phase == 'saldo'
                 ? advanceMode ??
                       recommendedAdvanceMode(
                         await widget.archive.paymentsFor(id, year),
-                        widget.archive.rules.deadline(year, 'acconto'),
+                        active.deadline(year, 'acconto'),
                         civil(date),
                       )
                 : null,
@@ -475,6 +487,7 @@ class _CalculateState extends State<Calculate> {
             batch.add({
               'name': name,
               'saved': saved,
+              if (result['unverified_publications'] != null) 'simulation': true,
               'remaining': phase == 'saldo'
                   ? result['ordinary_balance_total_cents']
                   : result['remaining_cents'],
@@ -515,8 +528,11 @@ Future<(Json, Json)> calculateWithMef(
   bool paymentsConfirmed,
   Map<(int, String), Json> attempts, {
   String? advanceMode,
+  FiscalRules? fiscalRules,
 }) async {
-  var request = await archive.assemble(
+  final active = fiscalRules ?? archive.rules;
+  final mefSource = archive.mefFor(active);
+  Future<Json> assemble() => archive.assemble(
     id,
     year,
     phase,
@@ -524,26 +540,79 @@ Future<(Json, Json)> calculateWithMef(
     date,
     paymentsConfirmed: paymentsConfirmed,
     advanceMode: advanceMode,
+    fiscalRules: active,
+    acquiredRates: attempts,
   );
+  var request = await assemble();
   var result = await engine('calculate', request);
   while (true) {
-    final issue = result['diagnostic'] ?? result['prior_rate_diagnostic'];
-    if (issue is! Json) break;
-    if (!['missing_rate', 'missing_previous_rate'].contains(issue['code']) ||
-        issue['rate'] is! Json)
-      break;
-    final rate = issue['rate'] as Json;
+    final issue =
+        (result['diagnostic'] ?? result['prior_rate_diagnostic']) as Json?;
+    final rate = issue?['rate'] as Json?;
+    final missing =
+        [
+          'missing_rate',
+          'missing_previous_rate',
+          'unresolved_mef_rule',
+          'missing_rate_condition',
+        ].contains(issue?['code']) &&
+        rate != null;
+    final pending =
+        <(int, String)>{
+          for (final item
+              in (result['unverified_publications'] as List? ?? [])
+                  .cast<List>())
+            if (phase != 'annual' &&
+                mefSource.policy[item[0]]?.publishBy.isBefore(
+                      DateTime(date.year, date.month, date.day),
+                    ) ==
+                    true)
+              (item[0] as int, item[1] as String),
+          if (missing) (rate['year'] as int, rate['comune'] as String),
+          if (issue case {
+            'code': 'unknown_farmland_exemption',
+            'year': final int edition,
+            'comune': final String code,
+          } when issue['territory'] == null)
+            (edition, code),
+        }.where(
+          (key) =>
+              !attempts.containsKey(key) &&
+              mefSource.policy.containsKey(key.$1),
+        );
+    final keys = pending.toList();
+    if (keys.isNotEmpty) {
+      final acquisitions = await Future.wait([
+        for (final key in keys)
+          mefSource.acquire(
+            key.$1,
+            key.$2,
+            date,
+            requireDefinitive:
+                phase != 'annual' &&
+                mefSource.policy[key.$1]!.publishBy.isBefore(
+                  DateTime(date.year, date.month, date.day),
+                ),
+          ),
+      ]);
+      for (final (index, key) in keys.indexed) {
+        attempts[key] = acquisitions[index];
+      }
+      request = await assemble();
+      result = await engine('calculate', request);
+      continue;
+    }
+    if (!missing) break;
     final key = (rate['year'] as int, rate['comune'] as String);
-    final already = attempts.containsKey(key);
-    final mef = attempts[key] ??= await archive.mef.acquire(
-      key.$1,
-      key.$2,
-      date,
-    );
+    final mef =
+        attempts[key] ??
+        await mefSource.cached(key.$1, key.$2) ??
+        <String, dynamic>{};
     final scenario = rate['scenario'] as String;
     final category = rate['category'] as String;
     final restriction = unresolvedMefRule(mef, scenario, category);
-    final value = rate['local_case'] == null
+    final value =
+        rate['local_case'] == null && (mef['variants'] as List? ?? []).isEmpty
         ? mefRate(mef, scenario, category)
         : null;
     if (restriction != null) {
@@ -552,25 +621,12 @@ Future<(Json, Json)> calculateWithMef(
     }
     if (mef['town'] is String) rate['comune_name'] = mef['town'];
     final minimum = await archive.municipalityMinimum(key.$1, key.$2);
-    if (!already && value != null && minimum != null) {
-      request = await archive.assemble(
-        id,
-        year,
-        phase,
-        complete,
-        date,
-        paymentsConfirmed: paymentsConfirmed,
-        advanceMode: advanceMode,
-      );
-      result = await engine('calculate', request);
-      continue;
-    }
     rate['mef_status'] = value != null && minimum == null
         ? 'minimum'
         : mef['rates'] != null
         ? 'partial'
         : mef['status'];
-    rate['mef_source'] = mef['source'] ?? mef['index'];
+    rate['mef_source'] ??= mef['source'] ?? mef['index'];
     if (minimum != null) rate['mef_minimum'] = minimum;
     if (mef['regulation'] case final Json reg) {
       rate['regulation_source'] = reg['source'];
@@ -1251,6 +1307,11 @@ class _HistoryState extends State<History> {
     ];
     try {
       final result = jsonDecode(calcolo['result'] as String) as Json;
+      if (result['unverified_publications'] != null) {
+        parts.add('Simulazione');
+      } else if (result['detail_version'] == 1) {
+        parts.add('Calcolo storico');
+      }
       if (result['advance_mode'] case final String mode) {
         if (result['ordinary_balance_total_cents'] case final int value) {
           parts.add('Saldo ordinario ${euro(value)}');
@@ -1334,6 +1395,9 @@ class _CalculationDetailState extends State<CalculationDetail> {
       ? result['ordinary_balance_total_cents'] as int?
       : result['remaining_cents'] as int;
   bool get fiscalReady => verified && !registered;
+  bool get historicalAssessment =>
+      (snapshot['input'] as Json)['revised_assessment'] != true;
+  bool get provisional => result['unverified_publications'] != null;
   int get payable =>
       (result['payment_total_cents'] ?? result['remaining_cents']) as int;
   bool busy = false;
@@ -1407,6 +1471,24 @@ class _CalculationDetailState extends State<CalculationDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (provisional)
+            const ListTile(
+              title: Text('Simulazione'),
+              subtitle: Text(
+                'Il pagamento richiede la verifica dell’indice MEF dopo il termine di pubblicazione.',
+              ),
+            )
+          else if (historicalAssessment)
+            ListTile(
+              title: const Text('Calcolo storico'),
+              subtitle: const Text(
+                'Per esportare un nuovo F24 pagabile, esegui di nuovo il calcolo.',
+              ),
+              trailing: TextButton(
+                onPressed: busy ? null : refreshCalculation,
+                child: const Text('Ricalcola'),
+              ),
+            ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1479,33 +1561,39 @@ class _CalculationDetailState extends State<CalculationDetail> {
             ),
           if (result['prior_rate_diagnostic'] case final Json issue)
             ListTile(
-              title: const Text('Completa le aliquote dell’acconto'),
-              subtitle: const Text(
-                'I righi F24 richiedono la verifica dell’acconto.',
+              title: Text(
+                issue['condition'] != null
+                    ? 'Completa le condizioni per l’acconto'
+                    : 'Completa le aliquote dell’acconto',
+              ),
+              subtitle: Text(
+                (issue['rate'] as Json?)?['mef_condition'] as String? ??
+                    'I righi F24 richiedono la verifica dell’acconto.',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => priorRate(issue),
             ),
-          for (final row in rows) ...[
-            if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
-              ListTile(
-                title: Text(
-                  'Regolarizza acconto ${row['comune']} / ${row['tributo']}',
+          if (!historicalAssessment && !provisional)
+            for (final row in rows) ...[
+              if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
+                ListTile(
+                  title: Text(
+                    'Regolarizza acconto ${row['comune']} / ${row['tributo']}',
+                  ),
+                  onTap: () => openRavvedimento(row, 'acconto'),
                 ),
-                onTap: () => openRavvedimento(row, 'acconto'),
-              ),
-            if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
-                civil(
-                      DateTime.now(),
-                    ).compareTo(FiscalRules.calculationDeadline(result)) >
-                    0)
-              ListTile(
-                title: Text(
-                  'Regolarizza saldo ${row['comune']} / ${row['tributo']}',
+              if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
+                  civil(
+                        DateTime.now(),
+                      ).compareTo(FiscalRules.calculationDeadline(result)) >
+                      0)
+                ListTile(
+                  title: Text(
+                    'Regolarizza saldo ${row['comune']} / ${row['tributo']}',
+                  ),
+                  onTap: () => openRavvedimento(row, 'saldo'),
                 ),
-                onTap: () => openRavvedimento(row, 'saldo'),
-              ),
-          ],
+            ],
           _references(),
           FutureBuilder(
             future: widget.archive.documents(widget.calc['id'] as String),
@@ -1881,6 +1969,42 @@ class _CalculationDetailState extends State<CalculationDetail> {
   }
 
   Future<void> priorRate(Json issue) async {
+    if (issue['condition'] case final String condition) {
+      final asset = (await widget.archive.properties())
+          .where((p) => p['id'] == issue['asset'])
+          .firstOrNull;
+      if (asset == null || !mounted) return;
+      final year = result['year'] as int;
+      final items = (await widget.archive.titles(asset['id'] as String))
+          .where(
+            (t) =>
+                t['persona'] == widget.calc['persona'] &&
+                (t['valid_from'] as String).compareTo('$year-07-01') < 0 &&
+                ((t['valid_to'] as String?) ?? '$year-07-01').compareTo(
+                      '$year-01-01',
+                    ) >
+                    0,
+          )
+          .toList();
+      if (!mounted) return;
+      final changed = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => items.length == 1
+              ? HoldingWizard(
+                  widget.archive,
+                  asset: asset,
+                  previous: items.single,
+                  taxYear: year,
+                  entryStep: 4,
+                  fiscalCondition: condition,
+                )
+              : HoldingDetail(widget.archive, asset),
+        ),
+      );
+      if (changed == true && mounted) await refreshCalculation();
+      return;
+    }
     final rate = <String, dynamic>{
       ...issue['rate'] as Json,
       if (issue['code'] == 'advance_threshold_review') 'threshold_review': true,
@@ -1932,6 +2056,25 @@ class _CalculationDetailState extends State<CalculationDetail> {
     return widget.archive.saveCalculation(request, fresh);
   }
 
+  Future<void> refreshCalculation() async {
+    setState(() => busy = true);
+    try {
+      final current = await recalculate();
+      if (current != null && mounted) {
+        await Navigator.pushReplacement<void, void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CalculationDetail(widget.archive, current),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   String f24Text(Json row) => f24Line(row);
 
   Future<void> openRavvedimento(Json row, String installment) async {
@@ -1960,6 +2103,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
   Future<bool> f24IsCurrent() async {
     final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
     final previous = snapshot['input'] as Json;
+    if (previous['revised_assessment'] != true) return false;
     final request = await widget.archive.assemble(
       widget.calc['persona'] as String,
       widget.calc['year'] as int,

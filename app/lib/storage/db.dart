@@ -13,7 +13,6 @@ import '../native/engine.dart';
 import '../imu/mef.dart';
 import '../imu/mef_policy.dart';
 import 'fiscal_rules.dart';
-import '../imu/mef_parser.dart';
 import '../assets/shares.dart';
 import '../people/identity.dart';
 import '../people/iban.dart';
@@ -82,8 +81,15 @@ class _PrivateDb extends _Db {
           ..._privateV3,
           ..._privateV4,
           ..._privateV5,
+          ..._privateV6,
         ],
-        upgrades: [_privateUpgrade, _privateV3, _privateV4, _privateV5],
+        upgrades: [
+          _privateUpgrade,
+          _privateV3,
+          _privateV4,
+          _privateV5,
+          _privateV6,
+        ],
       );
 }
 
@@ -189,6 +195,11 @@ class BankAccountExists extends StateError {
   final String iban;
 }
 
+const _privateV6 = [
+  'CREATE TABLE controllo_fiscale (id INTEGER PRIMARY KEY CHECK(id=1), '
+      'attempted TEXT, succeeded TEXT, year INTEGER)',
+];
+
 class Archive {
   Archive._(
     this.root,
@@ -203,12 +214,16 @@ class Archive {
   late final fiscalStore = FiscalRuleStore(location);
   late MefRates _mef = _openMef();
   MefRates get mef => _mef;
-  MefRates _openMef() => MefRates(
-    location,
-    legacy: root,
-    policy: _rules.mef,
-    bundledPolicy: bundledMef,
-  );
+  MefRates _openMef() => mefFor(_rules, reuse: false);
+  MefRates mefFor(FiscalRules rules, {bool reuse = true}) =>
+      reuse && identical(rules, _rules)
+      ? _mef
+      : MefRates(
+          location,
+          legacy: root,
+          policy: rules.mef,
+          bundledPolicy: bundledMef,
+        );
   final Map<int, MefPolicy> bundledMef;
   FiscalRules _rules;
   FiscalRules get rules => _rules;
@@ -220,6 +235,92 @@ class Archive {
       _rules = updated;
       _mef = _openMef();
     }
+  }
+
+  Future<bool> automaticFiscalUpdates() async =>
+      (await _private.rows(
+        "SELECT enabled FROM preferenza_locale WHERE id='fiscal_auto'",
+      )).firstOrNull?['enabled'] !=
+      0;
+
+  Future<void> setAutomaticFiscalUpdates(
+    bool enabled,
+  ) => _private.customStatement(
+    "INSERT INTO preferenza_locale VALUES ('fiscal_auto',?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled",
+    [enabled ? 1 : 0],
+  );
+
+  Future<String?> lastFiscalCheck() async =>
+      (await _private.rows(
+            'SELECT succeeded FROM controllo_fiscale WHERE id=1',
+          )).firstOrNull?['succeeded']
+          as String?;
+
+  Future<FiscalRules?>? _fiscalCheck;
+  bool _closed = false;
+
+  Future<FiscalRules?> checkFiscalUpdates({
+    bool automatic = true,
+    DateTime? now,
+    Future<Uint8List?> Function()? download,
+  }) async {
+    final running = _fiscalCheck;
+    if (running != null) return running;
+    final checkedAt = now ?? DateTime.now();
+    final check = _checkFiscalUpdates(
+      automatic,
+      checkedAt,
+      download ?? fiscalStore.download,
+    );
+    _fiscalCheck = check;
+    try {
+      return await check;
+    } finally {
+      _fiscalCheck = null;
+    }
+  }
+
+  Future<FiscalRules?> _checkFiscalUpdates(
+    bool automatic,
+    DateTime now,
+    Future<Uint8List?> Function() download,
+  ) async {
+    final due = await _private.transaction(() async {
+      if (automatic && !await automaticFiscalUpdates()) return false;
+      final previous = (await _private.rows(
+        'SELECT attempted,year FROM controllo_fiscale WHERE id=1',
+      )).firstOrNull;
+      final attempted = DateTime.tryParse('${previous?['attempted']}');
+      final unsupportedNewYear =
+          previous?['year'] != now.year && !rules.supportsYear(now.year);
+      if (automatic &&
+          attempted != null &&
+          !unsupportedNewYear &&
+          now.difference(attempted) < const Duration(hours: 24))
+        return false;
+      await _private.customStatement(
+        'INSERT INTO controllo_fiscale (id,attempted,year) VALUES (1,?,?) '
+        'ON CONFLICT(id) DO UPDATE SET attempted=excluded.attempted,year=excluded.year',
+        [now.toUtc().toIso8601String(), now.year],
+      );
+      return true;
+    });
+    if (!due) return null;
+    final bytes = await download();
+    if (bytes == null || _closed) return null;
+    final remote = await fiscalStore.verify(bytes);
+    final previousVersion = rules.version;
+    if (remote.version > previousVersion &&
+        (!automatic || await automaticFiscalUpdates())) {
+      await installFiscalRules(bytes);
+    }
+    if (!_closed) {
+      await _private.customStatement(
+        'UPDATE controllo_fiscale SET succeeded=? WHERE id=1',
+        [now.toUtc().toIso8601String()],
+      );
+    }
+    return rules.version > previousVersion ? rules : null;
   }
 
   final Directory location;
@@ -317,13 +418,26 @@ class Archive {
             as Json,
         (bundled['years'] as List).cast<int>(),
       );
-      final updated = await FiscalRuleStore(location).latest();
+      FiscalRules? updated;
+      try {
+        updated = await FiscalRuleStore(location).latest();
+      } on StateError {
+        // A damaged download cannot make the private archive inaccessible.
+      } on FileSystemException {
+        // The embedded package is still available.
+      }
       return Archive._(
         root,
         location,
         private,
         public,
-        updated ?? FiscalRules(bundle: bundled, mef: bundledMef),
+        updated != null && updated.version >= bundledFiscalVersion
+            ? updated
+            : FiscalRules(
+                bundle: bundled,
+                mef: bundledMef,
+                version: bundledFiscalVersion,
+              ),
         bundledMef,
       );
     } catch (_) {
@@ -368,6 +482,7 @@ class Archive {
   }
 
   Future<void> close() async {
+    _closed = true;
     await _private.close();
     await _public.close();
   }
@@ -1286,6 +1401,12 @@ class Archive {
               'start_unspecified',
               'known_from',
               'usage_declared',
+              'agreed_contract',
+              'tenant_main_confirmed',
+              'former_main_home',
+              'natural_disaster',
+              'farmland_exemption',
+              'inside_farmland_zone',
             ])
               if (title[field] != null) field: title[field],
           }),
@@ -1368,8 +1489,9 @@ class Archive {
     int year,
     String comune,
     Json catalog,
-    Json? acquired,
-  ) async {
+    Json? acquired, {
+    bool allowCatalog = true,
+  }) async {
     if (acquired?['regulation'] case final Json regulation
         when regulation['minimum_cents'] is int &&
             regulation['verified_for_year'] == year)
@@ -1379,6 +1501,7 @@ class Archive {
       [year, comune],
     );
     if (entries.length == 1) return entries.single;
+    if (!allowCatalog) return null;
     final official = (catalog['rates'] as List)
         .cast<Json>()
         .where((r) => r['year'] == year && r['comune'] == comune)
@@ -1426,9 +1549,12 @@ class Archive {
     DateTime date, {
     bool paymentsConfirmed = false,
     String? advanceMode,
+    FiscalRules? fiscalRules,
+    Map<(int, String), Json> acquiredRates = const {},
   }) => _private.transaction(() async {
-    final catalog = bundle;
-    final ratesSource = mef;
+    final active = fiscalRules ?? rules;
+    final catalog = active.bundle;
+    final ratesSource = mefFor(active);
     final start = '$year-01-01';
     final end = operation == 'acconto' ? '$year-07-01' : '${year + 1}-01-01';
     final titles = await _private.rows(
@@ -1500,11 +1626,34 @@ class Archive {
                   (state['valid_from'] as String).compareTo(start) > 0),
           'usage': t['kind'] == 'fabbricato' ? t['usage'] : 'available',
           'circumstances_confirmed':
-              t['kind'] != 'fabbricato' ||
+              t['kind'] == 'area' ||
+              (t['kind'] == 'terreno' &&
+                  (t['confirmed'] == 1 ||
+                      facts['farmland_exemption'] is bool ||
+                      facts['inside_farmland_zone'] is bool ||
+                      (declaredFacts as List).contains(
+                        'agricultural_exemption',
+                      ))) ||
               t['right'] == 'bare' ||
-              t['usage'] == 'available' ||
+              (t['kind'] == 'fabbricato' && t['usage'] == 'available') ||
               t['confirmed'] == 1 ||
               facts['usage_declared'] == true,
+          if (t['kind'] == 'terreno')
+            for (final name in ['farmland_exemption', 'inside_farmland_zone'])
+              if (facts[name] is bool) name: facts[name],
+          if (t['kind'] == 'fabbricato')
+            'conditions': {
+              if (facts['agreed_contract'] case final String contract) ...{
+                'agreed_art2': contract == 'art2',
+                'student_contract': contract == 'student',
+              },
+              if (facts['tenant_main_confirmed'] case final bool tenant)
+                'tenant_main': tenant
+              else if ((declaredFacts as List).contains('tenant_main'))
+                'tenant_main': true,
+              for (final name in ['former_main_home', 'natural_disaster'])
+                if (facts[name] is bool) name: facts[name],
+            },
           if (t['right'] != 'bare' &&
               facts['start_unspecified'] == true &&
               ((facts['known_from'] as String?)?.compareTo(from) ?? 1) > 0)
@@ -1587,35 +1736,123 @@ class Archive {
       }
     }
     final payments = await paymentsFor(persona, year);
-    final imported = <Json>[];
+    final official = <Json>[];
+    final reviews = <Json>[];
+    final pendingPublication = <List<Object>>[];
+    final farmlandZones = (catalog['farmland_zones'] as List? ?? [])
+        .cast<Json>()
+        .toList();
     for (final code in communes.cast<String>()) {
       for (final y in [year, year - 1]) {
-        final data = await ratesSource.cached(y, code);
-        final rates = data?['rates'] as Json?;
-        if (rates == null ||
-            data?['parser_version'] != mefParserVersion ||
-            (catalog['rates'] as List).any(
-              (r) => r['comune'] == code && r['year'] == y,
-            ))
-          continue;
-        final minimum = await _municipalityMinimum(y, code, catalog, data);
-        if (minimum == null) continue;
-        // A broad default must never cover a category with unresolved conditions.
-        final categories = assets
-            .where((a) => a['comune'] == code)
-            .map((a) => a['category'] as String)
-            .toSet();
-        final evidence = data!;
-        for (final scenario in rates.keys) {
-          for (final category in categories) {
-            final value = mefRate(evidence, scenario, category);
-            if (value == null) continue;
-            imported.add({
+        if (operation == 'acconto' && y == year) continue;
+        if (operation == 'annual' && y != year) continue;
+        final data =
+            acquiredRates[(y, code)] ?? await ratesSource.cached(y, code);
+        final reviewed = ratesSource.reviewed(y, code, data);
+        if (ratesSource.policy.containsKey(y) &&
+            !ratesSource.verifiedPublication(data, y, code, date)) {
+          pendingPublication.add([y, code]);
+        }
+        final evidence =
+            data?['source'] ?? reviewed?['source'] ?? '${mefIndex(y, code)}';
+        if (data case {
+          'status': 'effective',
+          'parser_version': mefParserVersion,
+          'farmland_territory': final String territory,
+        } when active.supportsYear(y)) {
+          farmlandZones.removeWhere(
+            (z) => z['comune'] == code && z['year'] == y,
+          );
+          farmlandZones.add({
+            'year': y,
+            'comune': code,
+            'territory': territory,
+            'source': evidence,
+          });
+        }
+        final restrictions =
+            (reviewed?['restrictions'] ?? data?['restrictions']) as List? ?? [];
+        for (final r in restrictions.cast<Json>()) {
+          reviews.add({
+            'year': y,
+            'comune': code,
+            'scenario': r['scenario'] == '*' ? null : r['scenario'],
+            'categories': r['categories'],
+            'reason': r['reason'],
+            'source': evidence,
+          });
+        }
+        final current = data?['parser_version'] == mefParserVersion;
+        final acquiredCatalog = current ? (data?['rates'] as Json?) : null;
+        if (reviewed != null ||
+            data == null ||
+            data['status'] == 'publication_open' ||
+            data['status'] == 'network' ||
+            data['status'] == 'unavailable') {
+          final regulation = data?['regulation'] as Json?;
+          for (final row in (catalog['rates'] as List).cast<Json>().where(
+            (r) => r['year'] == y && r['comune'] == code,
+          )) {
+            if (regulation?['verified_for_year'] == y &&
+                regulation?['minimum_cents'] is int) {
+              final minimum = <String, dynamic>{
+                'cents': regulation!['minimum_cents'],
+                'inclusive': regulation['inclusive'] == 1,
+                if (regulation['defer_advance'] != null)
+                  'defer_advance': regulation['defer_advance'] == 1,
+                if (regulation['defer_advance'] == null &&
+                    row['minimum']?['cents'] == regulation['minimum_cents'] &&
+                    row['minimum']?['defer_advance'] != null)
+                  'defer_advance': row['minimum']['defer_advance'],
+              };
+              official.add(
+                {
+                  ...row,
+                  'minimum': minimum,
+                  'source': "${row['source']} · Soglia ${regulation['source']}",
+                }..remove('minimum_euros'),
+              );
+            } else {
+              official.add(row);
+            }
+          }
+        } else if (acquiredCatalog == null) {
+          reviews.add({
+            'year': y,
+            'comune': code,
+            'reason':
+                'Occorre verificare il prospetto MEF e il titolo della delibera.',
+            'source': evidence,
+          });
+        } else {
+          final minimum = await _municipalityMinimum(
+            y,
+            code,
+            catalog,
+            data,
+            allowCatalog: false,
+          );
+          if (minimum == null) {
+            if (manual.any((r) => r['comune'] == code && r['year'] == y)) {
+              reviews.add({
+                'year': y,
+                'comune': code,
+                'reason':
+                    'Verifica la soglia annuale prima di usare le aliquote comunali.',
+                'source': evidence,
+              });
+            }
+            continue;
+          }
+          for (final row in [
+            for (final rate in acquiredCatalog.entries)
+              {'scenario': rate.key, 'per_100000': rate.value},
+            ...(data['variants'] as List? ?? []).cast<Json>(),
+          ]) {
+            official.add({
               'year': y,
               'comune': code,
-              'scenario': scenario,
-              if (category.isNotEmpty) 'category': category,
-              'per_100000': value,
+              ...row,
               'minimum': {
                 'cents': minimum['minimum_cents'],
                 'inclusive': minimum['inclusive'] == 1,
@@ -1623,13 +1860,12 @@ class Archive {
                   'defer_advance': minimum['defer_advance'] == 1,
               },
               'source': [
-                evidence['source'],
-                if (evidence['effective_source'] != null)
-                  evidence['effective_source'],
-                if (evidence['effective_publication'] ?? evidence['published']
+                evidence,
+                if (data['effective_source'] != null) data['effective_source'],
+                if (data['effective_publication'] ?? data['published']
                     case final String date)
                   'pubblicato il $date',
-                if (evidence['effective_sha256'] ?? evidence['sha256']
+                if (data['effective_sha256'] ?? data['sha256']
                     case final String digest)
                   'SHA-256 $digest',
                 if (minimum['source'] case final String reference)
@@ -1643,23 +1879,17 @@ class Archive {
     return {
       'bundle': {
         ...catalog,
-        'rates': [
-          ...(catalog['rates'] as List)
-              .cast<Json>()
-              .where(
-                (r) =>
-                    communes.contains(r['comune']) &&
-                    (r['year'] == year || r['year'] == year - 1),
-              )
-              .toList(),
-          ...imported,
-        ],
+        'rates': official,
+        if (farmlandZones.isNotEmpty) 'farmland_zones': farmlandZones,
       },
       'year': year,
       'operation': operation,
       'as_of': civil(date),
       'subject': persona,
       'complete': complete,
+      'revised_assessment': true,
+      'unverified_publications': pendingPublication,
+      'rate_reviews': reviews,
       'payments_confirmed': paymentsConfirmed,
       if (operation == 'saldo' && advanceMode != null)
         'advance_mode': advanceMode,
@@ -1923,7 +2153,12 @@ class Archive {
     });
   }
 
-  Future<Json> previewRavvedimento(String persona, Json input) async {
+  Future<Json> previewRavvedimento(
+    String persona,
+    Json input, {
+    FiscalRules? fiscalRules,
+  }) async {
+    final active = fiscalRules ?? rules;
     final year = input['year'] as int;
     final code = input['comune'] as String;
     if (await _regime(code, '$year-01-01', '${year + 1}-01-01') != 'imu') {
@@ -1941,7 +2176,7 @@ class Archive {
       final date = row['date'] as String;
       if (date.compareTo(input['date'] as String) > 0) continue;
       if (row['phase'] == 'annual' &&
-          date.compareTo(rules.deadline(year, 'acconto')) > 0) {
+          date.compareTo(active.deadline(year, 'acconto')) > 0) {
         return {
           'status': 'blocked',
           'diagnostic': {'code': 'unallocated_late'},
@@ -1956,7 +2191,7 @@ class Archive {
       });
     }
     return engine('ravvedimento', {
-      'bundle': {...bundle, 'rates': <Json>[]},
+      'bundle': {...active.bundle, 'rates': <Json>[]},
       'input': {...input, 'payments': payments},
     });
   }
@@ -2027,7 +2262,7 @@ class Archive {
       final version = db.select('PRAGMA user_version').single.values.single;
       if (db.select('PRAGMA integrity_check').single.values.single != 'ok' ||
           db.select('PRAGMA foreign_key_check').isNotEmpty ||
-          (privateDb ? ![1, 2, 3, 4, 5].contains(version) : version != 1)) {
+          (privateDb ? ![1, 2, 3, 4, 5, 6].contains(version) : version != 1)) {
         throw StateError('Archivio SQLite non compatibile o danneggiato.');
       }
       if (privateDb) {
@@ -2040,7 +2275,8 @@ class Archive {
             if (version is int && version >= 2) ..._privateUpgrade,
             if (version is int && version >= 3) ..._privateV3,
             if (version is int && version >= 4) ..._privateV4,
-            if (version == 5) ..._privateV5,
+            if (version is int && version >= 5) ..._privateV5,
+            if (version == 6) ..._privateV6,
           ])
             reference.execute(ddl);
           String structure(sqlite.Database connection) => jsonEncode(

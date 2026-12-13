@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "id": "it.imu.2025-2026.3",
+  "id": "it.imu.2025-2026.4",
   "years": [
     2025,
     2026
@@ -21,33 +21,6 @@
     {
       "year": 2024,
       "comune": "F205",
-      "per_100000": 730,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
-      "scenario": "agreed_rent",
-      "requires": [
-        "tenant_main"
-      ],
-      "minimum": {
-        "cents": 1200,
-        "inclusive": true,
-        "defer_advance": false
-      }
-    },
-    {
-      "year": 2024,
-      "comune": "F205",
-      "per_100000": 1040,
-      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
-      "scenario": "free_rent",
-      "minimum": {
-        "cents": 1200,
-        "inclusive": true,
-        "defer_advance": false
-      }
-    },
-    {
-      "year": 2024,
-      "comune": "F205",
       "scenario": "main_home",
       "per_100000": 680,
       "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
@@ -178,33 +151,6 @@
       }
     },
     {
-      "year": 2025,
-      "comune": "F205",
-      "scenario": "agreed_rent",
-      "per_100000": 730,
-      "requires": [
-        "tenant_main"
-      ],
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
-      "minimum": {
-        "cents": 1200,
-        "inclusive": true,
-        "defer_advance": false
-      }
-    },
-    {
-      "year": 2025,
-      "comune": "F205",
-      "scenario": "free_rent",
-      "per_100000": 1040,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
-      "minimum": {
-        "cents": 1200,
-        "inclusive": true,
-        "defer_advance": false
-      }
-    },
-    {
       "year": 2026,
       "comune": "F205",
       "scenario": "main_home",
@@ -269,33 +215,6 @@
       "comune": "F205",
       "scenario": "ordinary",
       "per_100000": 1140,
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
-      "minimum": {
-        "cents": 1200,
-        "inclusive": true,
-        "defer_advance": false
-      }
-    },
-    {
-      "year": 2026,
-      "comune": "F205",
-      "scenario": "agreed_rent",
-      "per_100000": 730,
-      "requires": [
-        "tenant_main"
-      ],
-      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
-      "minimum": {
-        "cents": 1200,
-        "inclusive": true,
-        "defer_advance": false
-      }
-    },
-    {
-      "year": 2026,
-      "comune": "F205",
-      "scenario": "free_rent",
-      "per_100000": 1040,
       "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
       "minimum": {
         "cents": 1200,
@@ -398,6 +317,425 @@
       "per_100000": 1060,
       "minimum_euros": 12,
       "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39 · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 1040,
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39 · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 730,
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ],
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "per_100000": 1040,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "scenario": "free_rent",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 1040,
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 730,
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ],
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "scenario": "free_rent",
+      "per_100000": 1040,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "scenario": "free_rent",
+      "per_100000": 1140,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "category": "A/11"
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "scenario": "loan",
+      "per_100000": 1140,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2025,
+      "comune": "F205",
+      "scenario": "ordinary",
+      "per_100000": 0,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf · pubblicato il 2024-12-17 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "requires": [
+        "uninhabitable"
+      ],
+      "when": [
+        "natural_disaster"
+      ],
+      "categories": [
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 575,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20",
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 575,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20",
+      "when": [
+        "student_contract"
+      ]
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 1040,
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 730,
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ],
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "scenario": "free_rent",
+      "per_100000": 1040,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "scenario": "free_rent",
+      "per_100000": 1140,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "category": "A/11"
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "scenario": "loan",
+      "per_100000": 1140,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2026,
+      "comune": "F205",
+      "scenario": "ordinary",
+      "per_100000": 0,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf · pubblicato il 2026-01-22 · https://servizicrm.comune.milano.it/centro-supporto/KA-01728/IMU-importo-minimo-di-versamento",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "requires": [
+        "uninhabitable"
+      ],
+      "when": [
+        "former_main_home"
+      ],
+      "categories": [
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/11",
+        "C/2",
+        "C/6",
+        "C/7"
+      ]
+    },
+    {
+      "year": 2026,
+      "comune": "L219",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2026,
+      "comune": "L219",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2026,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2026,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 575,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf · https://www.comune.torino.it/media/6596#page=20",
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ]
+    },
+    {
+      "year": 2026,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 575,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf · https://www.comune.torino.it/media/6596#page=20",
+      "when": [
+        "student_contract"
+      ]
     }
   ],
   "rounding_source": "https://www.normattiva.it/eli/stato/LEGGE/2006/12/27/296/CONSOLIDATED · comma 166",
@@ -639,7 +977,7 @@
     "declaration_divisor": 8,
     "later_divisor": 7,
     "relaxed_from": "2026-08-12",
-    "source": "D.Lgs. 471/1997 art. 13; D.Lgs. 472/1997 art. 13; D.Lgs. 147/2026 art. 12; https://www.gazzettaufficiale.it/eli/id/2026/09/04/26A04701/sg",
+    "source": "D.Lgs. 471/1997 art. 13; D.Lgs. 472/1997 art. 13; D.Lgs. 147/2026 art. 12; https://www.gazzettaufficiale.it/eli/id/2026/09/04/26A04701/sg · https://def.finanze.it/DocTribFrontend/getPrassiDetail.do?id=%7B79E7646D-FA33-4049-818C-869F4237A96F%7D",
     "years": [
       {
         "year": 2025,
@@ -657,6 +995,62 @@
         "interest_per_10000": 160,
         "interest_source": "https://www.gazzettaufficiale.it/eli/id/2025/12/13/25A06705/sg"
       }
+    ],
+    "sanction_through": "2026-12-31",
+    "local_boundaries": [
+      {
+        "comune": "B157",
+        "violation_from": "2024-09-01",
+        "violation_through": "2026-12-31",
+        "criterion": "review",
+        "source": "https://comune.brescia.it/it/servizi/imu"
+      }
     ]
-  }
+  },
+  "calendar": [
+    {
+      "year": 2025,
+      "advance_nominal": "2025-06-16",
+      "advance_due": "2025-06-16",
+      "balance_nominal": "2025-12-16",
+      "balance_due": "2025-12-16",
+      "holidays": [],
+      "source": "Legge 160/2019, art. 1 comma 762; D.L. 70/2011 art. 7 comma 1 lett. h; https://www.comune.roma.it/web/it/scheda-servizi.page?contentId=INF737103&pagina=3"
+    },
+    {
+      "year": 2026,
+      "advance_nominal": "2026-06-16",
+      "advance_due": "2026-06-16",
+      "balance_nominal": "2026-12-16",
+      "balance_due": "2026-12-16",
+      "holidays": [],
+      "source": "Legge 160/2019, art. 1 comma 762; D.L. 70/2011 art. 7 comma 1 lett. h; https://www.comune.roma.it/web/it/scheda-servizi.page?contentId=INF737103&pagina=3"
+    }
+  ],
+  "farmland_zones": [
+    {
+      "year": 2025,
+      "comune": "L219",
+      "territory": "partial",
+      "source": "https://www.comune.torino.it/servizi/imu-calcolo-pagamento-dellimposta-sulle-aree-edificabili-sui-terreni-agricoli · Circolare 9/1993 · D.C.R. Piemonte 826/6658 del 12/05/1988"
+    },
+    {
+      "year": 2026,
+      "comune": "L219",
+      "territory": "partial",
+      "source": "https://www.comune.torino.it/servizi/imu-calcolo-pagamento-dellimposta-sulle-aree-edificabili-sui-terreni-agricoli · Circolare 9/1993 · D.C.R. Piemonte 826/6658 del 12/05/1988"
+    },
+    {
+      "year": 2025,
+      "comune": "C933",
+      "territory": "entire",
+      "source": "https://www.comune.como.it/servizi/IMU-imposta-municipale-propria/ · L. 160/2019, art. 1, comma 758, lett. d) · Circolare 9/1993"
+    },
+    {
+      "year": 2026,
+      "comune": "C933",
+      "territory": "entire",
+      "source": "https://www.comune.como.it/servizi/IMU-imposta-municipale-propria/ · L. 160/2019, art. 1, comma 758, lett. d) · Circolare 9/1993"
+    }
+  ]
 }

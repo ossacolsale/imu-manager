@@ -657,6 +657,8 @@ class HoldingWizard extends StatefulWidget {
     this.draftKey = 'holding',
     this.entryStep,
     this.taxYear,
+    this.fiscalCondition,
+    this.farmlandTerritory,
     this.eventQuestion = false,
   });
   final Archive archive;
@@ -666,6 +668,8 @@ class HoldingWizard extends StatefulWidget {
   final String draftKey;
   final int? entryStep;
   final int? taxYear;
+  final String? fiscalCondition;
+  final String? farmlandTerritory;
   final bool eventQuestion;
   @override
   State<HoldingWizard> createState() => _HoldingWizardState();
@@ -717,6 +721,67 @@ class _HoldingWizardState extends State<HoldingWizard> {
       : widget.archive.titles(widget.asset!['id'] as String);
   int get referenceYear =>
       widget.taxYear ?? widget.archive.rules.defaultYear(DateTime.now());
+  String? get farmlandTerritory =>
+      widget.farmlandTerritory ??
+      (widget.archive.bundle['farmland_zones'] as List? ?? [])
+              .cast<Json>()
+              .where(
+                (z) =>
+                    z['comune'] == asset['comune'] &&
+                    z['year'] == referenceYear,
+              )
+              .firstOrNull?['territory']
+          as String?;
+
+  bool asks(String condition) =>
+      widget.fiscalCondition == condition ||
+      (widget.archive.bundle['rates'] as List).cast<Json>().any(
+        (r) =>
+            r['comune'] == asset['comune'] &&
+            (r['year'] == referenceYear ||
+                (r['year'] == referenceYear - 1 &&
+                    (title['valid_from'] as String? ?? '').compareTo(
+                          '$referenceYear-07-01',
+                        ) <
+                        0)) &&
+            (r['category'] == null || r['category'] == asset['category']) &&
+            (r['categories'] == null ||
+                (r['categories'] as List).contains(asset['category'])) &&
+            (r['when'] as List? ?? []).contains(condition),
+      );
+
+  Widget declaration(
+    String field,
+    String label, {
+    String? help,
+    String? historicalFact,
+  }) => DropdownButtonFormField<String>(
+    key: ValueKey(field),
+    initialValue: title[field] == null
+        ? (facts.contains(historicalFact) ? 'true' : 'unknown')
+        : '${title[field]}',
+    isExpanded: true,
+    decoration: InputDecoration(
+      labelText: label,
+      helperText: help,
+      helperMaxLines: 3,
+    ),
+    items: const [
+      DropdownMenuItem(value: 'unknown', child: Text('Da verificare')),
+      DropdownMenuItem(value: 'true', child: Text('Sì')),
+      DropdownMenuItem(value: 'false', child: Text('No')),
+    ],
+    onChanged: (value) => setState(() {
+      if (facts.contains(historicalFact)) {
+        title['facts'] = facts.where((f) => f != historicalFact).toList();
+      }
+      if (value == 'unknown') {
+        title.remove(field);
+      } else {
+        title[field] = value == 'true';
+      }
+    }),
+  );
 
   List<Json> get entries {
     if (editIndex case final int index) {
@@ -1020,6 +1085,14 @@ class _HoldingWizardState extends State<HoldingWizard> {
               title['usage_declared'] = v != null && v != 'other';
               title.remove('occupants');
               title['facts'] = <String>[];
+              for (final field in [
+                'agreed_contract',
+                'tenant_main_confirmed',
+                'former_main_home',
+                'natural_disaster',
+              ]) {
+                title.remove(field);
+              }
               title.remove('main_home');
               title.remove('included_appurtenances');
             }),
@@ -1097,8 +1170,77 @@ class _HoldingWizardState extends State<HoldingWizard> {
                   ),
               ],
             ),
+          if (kind == 'terreno' && farmlandTerritory != 'entire') ...[
+            if (farmlandTerritory == 'partial' &&
+                title['farmland_exemption'] != true &&
+                !facts.contains('agricultural_exemption'))
+              declaration(
+                'inside_farmland_zone',
+                'La particella ricade nella zona esente?',
+                help: 'Verifica la delimitazione ufficiale del Comune.',
+              ),
+            if (title['inside_farmland_zone'] != true)
+              declaration(
+                'farmland_exemption',
+                farmlandTerritory != null
+                    ? 'Ricorre un’altra esenzione agricola?'
+                    : 'Il terreno rientra in un’esenzione IMU?',
+                help:
+                    'Per esempio terreno posseduto e condotto da CD o IAP iscritto, o in area montana delimitata.',
+                historicalFact: 'agricultural_exemption',
+              ),
+          ],
+          if (kind == 'fabbricato' &&
+              title['usage'] == 'agreed_rent' &&
+              (asks('agreed_art2') ||
+                  asks('tenant_main') ||
+                  asks('student_contract'))) ...[
+            DropdownButtonFormField<String>(
+              initialValue: title['agreed_contract'] as String?,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Tipo di contratto a canone concordato',
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: 'art2',
+                  child: Text('Ordinario · art. 2, comma 3'),
+                ),
+                DropdownMenuItem(
+                  value: 'transitory',
+                  child: Text('Transitorio · art. 5, comma 1'),
+                ),
+                DropdownMenuItem(
+                  value: 'student',
+                  child: Text('Per studenti · art. 5, commi 2 e 3'),
+                ),
+              ],
+              onChanged: (v) => setState(() => title['agreed_contract'] = v),
+            ),
+            if (title['agreed_contract'] == 'art2' && asks('tenant_main'))
+              declaration(
+                'tenant_main_confirmed',
+                'Il conduttore vi risiede e dimora abitualmente?',
+                historicalFact: 'tenant_main',
+              ),
+          ],
+          if (kind == 'fabbricato' &&
+              title['usage'] == 'available' &&
+              facts.contains('uninhabitable')) ...[
+            if (asks('former_main_home'))
+              declaration(
+                'former_main_home',
+                'Prima era la tua abitazione principale o una sua pertinenza?',
+                help:
+                    'Considera solo abitazioni di categoria diversa da A/1, A/8 e A/9.',
+              ),
+            if (asks('natural_disaster'))
+              declaration(
+                'natural_disaster',
+                'L’inagibilità è dovuta a una calamità naturale?',
+              ),
+          ],
           for (final key in [
-            if (kind == 'terreno') 'agricultural_exemption',
             if (kind == 'fabbricato' && title['usage'] != 'appurtenance') ...[
               'historic',
               if (title['usage'] == 'available') ...[
@@ -1107,7 +1249,6 @@ class _HoldingWizardState extends State<HoldingWizard> {
                 'pension_abroad',
               ],
               if (title['usage'] == 'loan') 'qualified_loan',
-              if (title['usage'] == 'agreed_rent') 'tenant_main',
             ],
             'local_special',
           ])
@@ -1115,12 +1256,6 @@ class _HoldingWizardState extends State<HoldingWizard> {
               contentPadding: EdgeInsets.zero,
               title: Text(fiscalFacts[key]!),
               secondary: switch (key) {
-                'agricultural_exemption' => info(
-                  'Verifica che ricorra una delle esenzioni di legge, per esempio terreno posseduto e condotto da CD o IAP iscritto, oppure terreno in area montana individuata dalla normativa.',
-                ),
-                'tenant_main' => info(
-                  'Il prospetto di Milano richiede entrambe le condizioni per l’aliquota locale agevolata. Per un’altra aliquota applicabile indica la relativa condizione comunale.',
-                ),
                 'qualified_loan' => info(
                   'Contratto registrato tra genitore e figlio per abitazione principale, con residenza e dimora del comodante nello stesso Comune e rispetto dei limiti sulle abitazioni possedute. A/1, A/8 e A/9 sono escluse.',
                 ),

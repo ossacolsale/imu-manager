@@ -33,6 +33,16 @@ pub(crate) enum Fact {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
+pub(crate) enum Condition {
+    AgreedArt2,
+    StudentContract,
+    TenantMain,
+    FormerMainHome,
+    NaturalDisaster,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Scenario {
     Ordinary,
     MainHome,
@@ -71,6 +81,8 @@ pub(crate) struct BaseRule {
     pub multiplier: u16,
     pub uplift_percent: u8,
     pub source: String,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub years: BTreeSet<i32>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -94,6 +106,8 @@ pub(crate) struct Benefit {
     pub categories: Vec<String>,
     pub effect: Effect,
     pub source: String,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub years: BTreeSet<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -116,8 +130,12 @@ pub(crate) struct Rate {
     pub scenario: Option<Scenario>,
     #[serde(default)]
     pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub categories: BTreeSet<String>,
     #[serde(default)]
     pub requires: BTreeSet<Fact>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub when: BTreeSet<Condition>,
     #[serde(default)]
     pub local_case: Option<String>,
     pub per_100000: u16,
@@ -153,7 +171,9 @@ impl Rate {
         &str,
         Option<Scenario>,
         Option<&str>,
+        &BTreeSet<String>,
         &BTreeSet<Fact>,
+        &BTreeSet<Condition>,
         Option<&str>,
     ) {
         (
@@ -161,13 +181,29 @@ impl Rate {
             &self.comune,
             self.scenario(),
             self.category.as_deref(),
+            &self.categories,
             &self.requires,
+            &self.when,
             self.local_case.as_deref(),
         )
     }
 
-    fn specificity(&self) -> (usize, bool) {
-        (self.requires.len(), self.category.is_some())
+    fn narrower_than(&self, other: &Self) -> bool {
+        self.key() != other.key()
+            && other.requires.is_subset(&self.requires)
+            && other.when.is_subset(&self.when)
+            && (other.category.is_none() && other.categories.is_empty()
+                || self
+                    .category
+                    .as_ref()
+                    .is_some_and(|c| other.includes_category(c))
+                || !self.categories.is_empty()
+                    && self.categories.iter().all(|c| other.includes_category(c)))
+    }
+
+    fn includes_category(&self, category: &str) -> bool {
+        self.category.as_ref().is_none_or(|c| c == category)
+            && (self.categories.is_empty() || self.categories.contains(category))
     }
 }
 
@@ -226,6 +262,25 @@ pub(crate) struct Bundle {
     pub calendar: Option<Vec<PaymentCalendar>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ravvedimento: Option<crate::ravvedimento::Schedule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub farmland_zones: Vec<FarmlandZone>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Territory {
+    Entire,
+    Partial,
+    Outside,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FarmlandZone {
+    pub year: i32,
+    pub comune: String,
+    pub territory: Territory,
+    pub source: String,
 }
 
 pub(crate) fn sort_and_check_rates(rates: &mut [Rate]) -> bool {
@@ -246,6 +301,7 @@ pub(crate) fn sort_and_check_rates(rates: &mut [Rate]) -> bool {
                 && (bounds.0..=bounds.1).contains(&r.per_100000)
                 && (r.usage.is_some() != r.scenario.is_some())
                 && (r.minimum_euros.is_some() != r.minimum.is_some())
+                && (r.category.is_none() || r.categories.is_empty())
                 && (r.local_case.is_some() == r.requires.contains(&Fact::LocalSpecial))
                 && r.local_case
                     .as_ref()
@@ -288,17 +344,25 @@ impl Bundle {
         let mut ids = BTreeSet::new();
         let bases_valid = self.bases.iter_mut().all(|b| {
             b.categories.sort();
-            let selector = match b.method {
-                Basis::Rendita => {
-                    !b.categories.is_empty()
-                        && b.categories.iter().all(|c| selectors.insert(c.clone()))
+            let categories: Vec<&str> = match b.method {
+                Basis::Rendita if !b.categories.is_empty() => {
+                    b.categories.iter().map(String::as_str).collect()
                 }
-                Basis::RedditoDominicale => {
-                    b.categories.is_empty() && selectors.insert("terreno".into())
-                }
-                Basis::ValoreVenale => b.categories.is_empty() && selectors.insert("area".into()),
+                Basis::RedditoDominicale if b.categories.is_empty() => vec!["terreno"],
+                Basis::ValoreVenale if b.categories.is_empty() => vec!["area"],
+                _ => return false,
             };
+            let selector = self
+                .years
+                .iter()
+                .filter(|y| b.years.is_empty() || b.years.contains(y))
+                .all(|y| {
+                    categories
+                        .iter()
+                        .all(|c| selectors.insert((*y, (*c).to_owned())))
+                });
             selector
+                && b.years.iter().all(|y| self.years.contains(y))
                 && source_ok(&b.id)
                 && ids.insert(b.id.clone())
                 && source_ok(&b.source)
@@ -310,6 +374,7 @@ impl Bundle {
             source_ok(&b.id)
                 && ids.insert(b.id.clone())
                 && source_ok(&b.source)
+                && b.years.iter().all(|y| self.years.contains(y))
                 && (b.usage.is_some() || b.requires.is_some() || !b.categories.is_empty())
                 && match b.effect {
                     Effect::Exempt => true,
@@ -328,6 +393,17 @@ impl Bundle {
             || self.bases.is_empty()
             || !bases_valid
             || !effects_valid
+            || !self
+                .farmland_zones
+                .iter()
+                .all(|z| self.years.contains(&z.year) && code_ok(&z.comune) && source_ok(&z.source))
+            || self
+                .farmland_zones
+                .iter()
+                .map(|z| (z.year, &z.comune))
+                .collect::<BTreeSet<_>>()
+                .len()
+                != self.farmland_zones.len()
             || !sort_and_check_rates(&mut self.rates)
         {
             return Err(invalid("bundle"));
@@ -343,11 +419,15 @@ impl Bundle {
             .unwrap_or_else(|| (super::day(year, 6, 16), super::day(year, 12, 16)))
     }
 
-    pub fn base(&self, a: &Asset) -> Option<&BaseRule> {
-        self.bases.iter().find(|r| match (a.kind, r.method) {
-            (Kind::Fabbricato, Basis::Rendita) => r.categories.contains(&a.category),
-            (Kind::Terreno, Basis::RedditoDominicale) | (Kind::Area, Basis::ValoreVenale) => true,
-            _ => false,
+    pub fn base(&self, a: &Asset, year: i32) -> Option<&BaseRule> {
+        self.bases.iter().find(|r| {
+            (r.years.is_empty() || r.years.contains(&year))
+                && match (a.kind, r.method) {
+                    (Kind::Fabbricato, Basis::Rendita) => r.categories.contains(&a.category),
+                    (Kind::Terreno, Basis::RedditoDominicale)
+                    | (Kind::Area, Basis::ValoreVenale) => true,
+                    _ => false,
+                }
         })
     }
 }
@@ -384,28 +464,36 @@ impl<'a> Rates<'a> {
         let Some(entries) = self.entries.get(&(year, a.comune.as_str(), scenario)) else {
             return Ok(None);
         };
-        let matching = |manual| {
-            entries
-                .iter()
-                .copied()
-                .filter(move |(r, is_manual)| {
-                    *is_manual == manual
-                        && r.category.as_ref().is_none_or(|c| *c == a.category)
-                        && r.requires.is_subset(&a.facts)
-                        && r.local_case == a.local_case
-                })
-                .map(|(r, _)| r)
+        let applicable = |r: &Rate| {
+            r.includes_category(&a.category)
+                && r.requires.is_subset(&a.facts)
+                && r.local_case == a.local_case
+                && !r.when.iter().any(|c| a.conditions.get(c) == Some(&false))
         };
         let conflict = || rate_issue("rate_conflict", a, scenario, year);
         let pick = |manual| {
+            let matching = || {
+                entries
+                    .iter()
+                    .copied()
+                    .filter(|(r, is_manual)| *is_manual == manual && applicable(r))
+                    .map(|(r, _)| r)
+            };
             let mut best: Option<(&Rate, Minimum)> = None;
-            for r in matching(manual) {
-                if matching(manual).any(|other| {
-                    r.specificity() < other.specificity()
-                        && r.requires.is_subset(&other.requires)
-                        && (r.category.is_none() || r.category == other.category)
+            for r in matching() {
+                if matching().any(|other| {
+                    other.narrower_than(r)
+                        && other
+                            .when
+                            .iter()
+                            .all(|c| a.conditions.get(c) == Some(&true))
                 }) {
                     continue;
+                }
+                if let Some(condition) = r.when.iter().find(|c| !a.conditions.contains_key(c)) {
+                    let mut issue = rate_issue("missing_rate_condition", a, scenario, year);
+                    issue["diagnostic"]["condition"] = json!(condition);
+                    return Err(issue);
                 }
                 let minimum = r.minimum().unwrap();
                 best = Some(match best {

@@ -50,6 +50,7 @@ void main() {
         'ravvedimento_da_pagare',
         'f24_da_pagare',
         'preferenza_locale',
+        'controllo_fiscale',
       ]) {
         fixture.execute('DROP TABLE $table');
       }
@@ -64,6 +65,8 @@ void main() {
     expect((await archive.properties()).single['label'], 'Garage di prova');
     expect((await archive.titlesForPerson(ids[0])).single['numerator'], 1);
     expect(await archive.f24QrEnabled(), isFalse);
+    expect(await archive.automaticFiscalUpdates(), isTrue);
+    expect(await archive.lastFiscalCheck(), isNull);
 
     const iban = 'IT55P0325800000000000000000';
     await archive.saveBankAccount(null, 'Conto di prova', iban, ids.toSet());

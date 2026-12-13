@@ -1,5 +1,5 @@
 use super::{blocked, code_ok, day, invalid, ratio, round_cents, source_ok, Operation, Result};
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -19,8 +19,26 @@ pub(crate) struct Schedule {
     pub sanction_through: Option<NaiveDate>,
     pub years: Vec<Year>,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    local_boundaries: Vec<LocalBoundary>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LocalBoundary {
+    comune: String,
+    violation_from: NaiveDate,
+    violation_through: NaiveDate,
+    criterion: LocalCriterion,
+    source: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LocalCriterion {
+    Anniversary,
+    Review,
+}
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Year {
@@ -43,6 +61,17 @@ impl Schedule {
             && self.declaration_divisor > 0
             && self.later_divisor > 0
             && source_ok(&self.source)
+            && self.local_boundaries.iter().all(|entry| {
+                code_ok(&entry.comune)
+                    && source_ok(&entry.source)
+                    && entry.violation_from <= entry.violation_through
+                    && self.local_boundaries.iter().all(|other| {
+                        std::ptr::eq(entry, other)
+                            || other.comune != entry.comune
+                            || entry.violation_through < other.violation_from
+                            || other.violation_through < entry.violation_from
+                    })
+            })
             && !self.years.is_empty()
             && self.years.windows(2).all(|p| p[0].year < p[1].year)
             && self.years.iter().all(|y| {
@@ -157,11 +186,33 @@ pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
         trace.push(json!({"from":cursor,"through":through,"days":days,"source":y.interest_source}));
         cursor = through.succ_opt().unwrap();
     }
+    let mut boundary = y.declaration_due;
+    let mut local_source = None;
+    if delay > i64::from(schedule.half_through_days) {
+        let violation = due.succ_opt().unwrap();
+        if let Some(local) = schedule.local_boundaries.iter().find(|r| {
+            r.comune == i.comune && (r.violation_from..=r.violation_through).contains(&violation)
+        }) {
+            let anniversary = due.checked_add_months(Months::new(12)).unwrap();
+            match local.criterion {
+                LocalCriterion::Anniversary => {
+                    boundary = anniversary;
+                    local_source = Some(&local.source);
+                }
+                LocalCriterion::Review if (i.date <= boundary) != (i.date <= anniversary) => {
+                    let mut issue = blocked("ravvedimento_boundary_review", "date", None);
+                    issue["diagnostic"]["source"] = json!(local.source);
+                    return Err(issue);
+                }
+                LocalCriterion::Review => {}
+            }
+        }
+    }
     let divisor = if delay <= i64::from(schedule.short_through_days) {
         schedule.short_divisor
     } else if delay <= i64::from(schedule.half_through_days) {
         schedule.medium_divisor
-    } else if i.date <= y.declaration_due {
+    } else if i.date <= boundary {
         schedule.declaration_divisor
     } else {
         schedule.later_divisor
@@ -181,7 +232,7 @@ pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
     if !(100..=999_999_999).contains(&payment) {
         return Err(blocked("ravvedimento_rounding", "amount", None));
     }
-    Ok(json!({
+    let mut result = json!({
         "status":"ok","due_date":due,"date":i.date,"days":delay,"source":schedule.source,"trace":trace,
         "principal_cents":residual,"penalty_cents":round_cents(&penalty,1)?,
         "interest_cents":round_cents(&interest,1)?,"payment_total_cents":payment,
@@ -191,5 +242,9 @@ pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
             "acconto":i.phase==Operation::Acconto,"saldo":i.phase==Operation::Saldo,
             "ravvedimento":true,"changed":i.changed,"payment_cents":payment,"deduction_cents":i.deduction_cents
         }]
-    }))
+    });
+    if let Some(source) = local_source {
+        result["local_boundary_source"] = json!(source);
+    }
+    Ok(result)
 }

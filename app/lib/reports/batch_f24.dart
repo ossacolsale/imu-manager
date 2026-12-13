@@ -281,7 +281,8 @@ class _BatchF24State extends State<BatchF24> {
       final scope = await widget.archive.people();
       final history = fresh ? <Json>[] : await widget.archive.history();
       final date = DateTime.now();
-      final due = DateTime.parse(widget.archive.rules.deadline(year, phase));
+      final active = widget.archive.rules;
+      final due = DateTime.parse(active.deadline(year, phase));
       if (phase != 'ravvedimento' && deadline != null && deadline != due) {
         throw StateError('Nessuna rata corrisponde alla scadenza selezionata.');
       }
@@ -321,6 +322,7 @@ class _BatchF24State extends State<BatchF24> {
                 final current = await widget.archive.previewRavvedimento(
                   id,
                   input,
+                  fiscalRules: active,
                 );
                 if (current['status'] == 'ok' &&
                     (current['rows'] as List).isEmpty) {
@@ -358,11 +360,12 @@ class _BatchF24State extends State<BatchF24> {
               date,
               true,
               attempts,
+              fiscalRules: active,
               advanceMode: phase == 'saldo'
                   ? advanceMode ??
                         recommendedAdvanceMode(
                           await widget.archive.paymentsFor(id, year),
-                          widget.archive.rules.deadline(year, 'acconto'),
+                          active.deadline(year, 'acconto'),
                           civil(date),
                         )
                   : null,
@@ -384,6 +387,11 @@ class _BatchF24State extends State<BatchF24> {
             result = jsonDecode(saved['result'] as String) as Json;
             final stored = jsonDecode(saved['request'] as String) as Json;
             final prior = stored['input'] as Json;
+            if (prior['revised_assessment'] != true) {
+              throw StateError(
+                'Ricalcola la rata con la disciplina fiscale corrente.',
+              );
+            }
             final before = (prior['payments'] as List? ?? const [])
                 .cast<Json>();
             final now = await widget.archive.paymentsFor(id, year);
@@ -431,10 +439,12 @@ class _BatchF24State extends State<BatchF24> {
               DateTime.parse(result['as_of'] as String),
               paymentsConfirmed: prior['payments_confirmed'] == true,
               advanceMode: prior['advance_mode'] as String?,
+              fiscalRules: active,
             );
             final current = await engine('calculate', request);
             if (result['core'] != current['core'] ||
-                result['input_digest'] != current['input_digest']) {
+                result['input_digest'] != current['input_digest'] ||
+                current['payment_candidate'] != true) {
               throw StateError('Il calcolo deve essere aggiornato.');
             }
           }

@@ -33,6 +33,8 @@ const _messages = {
   'assessment': 'Verifica l’atto con l’ufficio tributi prima di procedere.',
   'review_ravvedimento':
       'Verifica le condizioni applicabili con l’ufficio tributi.',
+  'ravvedimento_boundary_review':
+      'Per questa data il criterio comunale e quello dichiarativo danno sanzioni diverse. Chiedi al Comune quale termine applicare.',
   'missing_sanction':
       'Servono regole aggiornate per le sanzioni alla data di pagamento.',
   'unsupported_year':

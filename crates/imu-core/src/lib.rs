@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod ravvedimento;
 mod rules;
 use rules::{
-    merge_minimum, rate_issue, sort_and_check_rates, Bundle, Effect, Fact, Kind, Minimum, Rate,
-    Rates, Scenario, Use,
+    merge_minimum, rate_issue, sort_and_check_rates, Bundle, Condition, Effect, Fact, Kind,
+    Minimum, Rate, Rates, Scenario, Territory, Use,
 };
 
 type Result<T> = std::result::Result<T, Value>;
@@ -49,6 +49,12 @@ struct Asset {
     kind: Kind,
     #[serde(default)]
     facts: BTreeSet<Fact>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    conditions: BTreeMap<Condition, bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    farmland_exemption: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inside_farmland_zone: Option<bool>,
     #[serde(default)]
     local_case: Option<String>,
     #[serde(default)]
@@ -110,12 +116,53 @@ struct Request {
     assets: Vec<Asset>,
     manual_rates: Vec<Rate>,
     payments: Vec<Payment>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    revised_assessment: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unverified_publications: BTreeSet<(i32, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rate_reviews: Vec<RateReview>,
     #[serde(default)]
     payments_confirmed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     advance_mode: Option<AdvanceMode>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RateReview {
+    year: i32,
+    comune: String,
+    scenario: Option<Scenario>,
+    categories: Option<Vec<String>>,
+    reason: String,
+    source: String,
+}
+
+impl Request {
+    fn find_rate<'a>(
+        &self,
+        rates: &Rates<'a>,
+        asset: &Asset,
+        scenario: Scenario,
+        year: i32,
+    ) -> Result<Option<(&'a Rate, bool, Minimum)>> {
+        if let Some(review) = self.rate_reviews.iter().find(|r| {
+            r.year == year
+                && r.comune == asset.comune
+                && r.scenario.is_none_or(|s| s == scenario)
+                && r.categories
+                    .as_ref()
+                    .is_none_or(|c| c.contains(&asset.category))
+        }) {
+            let mut issue = rate_issue("unresolved_mef_rule", asset, scenario, year);
+            issue["diagnostic"]["rate"]["mef_condition"] = json!(review.reason);
+            issue["diagnostic"]["rate"]["mef_source"] = json!(review.source);
+            return Err(issue);
+        }
+        rates.find(asset, scenario, year)
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
@@ -218,6 +265,9 @@ fn same_terms(a: &Asset, b: &Asset) -> bool {
         && a.category == b.category
         && a.income_cents == b.income_cents
         && a.facts == b.facts
+        && a.conditions == b.conditions
+        && a.farmland_exemption == b.farmland_exemption
+        && a.inside_farmland_zone == b.inside_farmland_zone
         && a.local_case == b.local_case
         && a.main_home_id == b.main_home_id
         && a.occupants == b.occupants
@@ -441,7 +491,7 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
             return Err(blocked("unknown_basis", "category", at));
         }
         let usage = a.usage.ok_or_else(|| blocked("missing_use", "usage", at))?;
-        if !a.circumstances_confirmed {
+        if !a.circumstances_confirmed && !(req.revised_assessment && a.kind == Kind::Terreno) {
             return Err(blocked("unknown_circumstances", "usage", at));
         }
         if a.facts.contains(&Fact::LocalSpecial)
@@ -476,7 +526,7 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
         };
         let base = req
             .bundle
-            .base(a)
+            .base(a, req.year)
             .ok_or_else(|| blocked("unsupported_case", "category", at))?;
         let mut rules = vec![(base.id.as_str(), base.source.as_str())];
         let mut local = if let Some(h) = home {
@@ -486,8 +536,46 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
         };
         let mut basis_percent = 100i64;
         let mut tax_percent = 100;
+        if req.revised_assessment
+            && a.kind == Kind::Terreno
+            && !a.facts.contains(&Fact::AgriculturalExemption)
+        {
+            let zone = req
+                .bundle
+                .farmland_zones
+                .iter()
+                .find(|z| z.year == req.year && z.comune == a.comune);
+            let exempt = match zone.map(|z| z.territory) {
+                Some(Territory::Entire) => Some(true),
+                Some(Territory::Partial) => match (a.inside_farmland_zone, a.farmland_exemption) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                },
+                Some(Territory::Outside) | None => a.farmland_exemption,
+            };
+            if exempt == Some(true) {
+                local = None;
+            } else if exempt.is_none() {
+                let mut issue = blocked("unknown_farmland_exemption", "usage", at);
+                issue["diagnostic"]["comune"] = json!(a.comune);
+                issue["diagnostic"]["year"] = json!(req.year);
+                if let Some(zone) = zone {
+                    issue["diagnostic"]["source"] = json!(zone.source);
+                    issue["diagnostic"]["territory"] = json!(zone.territory);
+                }
+                return Err(issue);
+            }
+            rules.push((
+                "it.758.delimitazione",
+                zone.map_or("L. 160/2019, art. 1, comma 758 · dichiarazione", |z| {
+                    &z.source
+                }),
+            ));
+        }
         for b in &req.bundle.benefits {
-            if b.kind != a.kind
+            if (!b.years.is_empty() && !b.years.contains(&req.year))
+                || b.kind != a.kind
                 || b.usage.is_some_and(|u| u != usage)
                 || b.requires.is_some_and(|f| !a.facts.contains(&f))
                 || (!b.categories.is_empty() && !b.categories.contains(&a.category))
@@ -536,7 +624,10 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
             *f != Fact::LocalSpecial
                 && !(*f == Fact::TenantMain && usage == Use::AgreedRent)
                 && !req.bundle.benefits.iter().any(|b| {
-                    b.requires == Some(*f) && b.kind == a.kind && b.usage.is_none_or(|u| u == usage)
+                    (b.years.is_empty() || b.years.contains(&req.year))
+                        && b.requires == Some(*f)
+                        && b.kind == a.kind
+                        && b.usage.is_none_or(|u| u == usage)
                 })
         }) {
             return Err(blocked("benefit_conflict", "usage", at));
@@ -578,10 +669,11 @@ struct Evaluation<'a> {
 
 fn book<'a>(
     ledger: &mut Ledger<'a>,
-    deductions: &mut BTreeMap<(Key<'a>, &'a str, u32), (Rational, Rational)>,
+    deductions: &mut Deductions<'a>,
     item: &Assessed<'a>,
     rate: &Rate,
     manual: bool,
+    revised: bool,
 ) -> Result<(Rational, Vec<Value>)> {
     let (scenario, code) = item.local.unwrap();
     let a = item.asset;
@@ -594,23 +686,28 @@ fn book<'a>(
     };
     let mut parts = Vec::new();
     for (code, amount) in [(code, &total - &state), ("3925", state)] {
-        if amount == ratio(0, 1) {
+        let key = (a.comune.as_str(), code);
+        if amount != ratio(0, 1) {
+            parts.push(json!({"tributo":code,"gross_cents":exact(&amount)}));
+            let row = ledger.entry(key).or_default();
+            row.tax += &amount;
+            row.assets.insert(&a.id);
+            row.changed |= item.changed;
+            row.manual |= manual;
+        } else if !revised || code != "3912" {
             continue;
         }
-        parts.push(json!({"tributo":code,"gross_cents":exact(&amount)}));
-        let key = (a.comune.as_str(), code);
-        let row = ledger.entry(key).or_default();
-        row.tax += &amount;
-        row.assets.insert(&a.id);
-        row.changed |= item.changed;
-        row.manual |= manual;
         if let Some(home) = item.home {
             let count = home
                 .occupants
                 .filter(|n| *n > 0)
                 .or_else(|| (home.numerator == home.denominator).then_some(1))
                 .ok_or_else(|| blocked("missing_occupants", "usage", Some(&home.id)))?;
-            let entry = deductions.entry((key, &home.id, item.month)).or_default();
+            let entry = deductions
+                .entry((key, &home.id))
+                .or_default()
+                .entry(item.month)
+                .or_default();
             entry.0 += &amount;
             entry.1 = ratio(20000, 12 * i64::from(count));
         }
@@ -618,15 +715,35 @@ fn book<'a>(
     Ok((total, parts))
 }
 
-type Deductions<'a> = BTreeMap<(Key<'a>, &'a str, u32), (Rational, Rational)>;
+type Deductions<'a> = BTreeMap<(Key<'a>, &'a str), BTreeMap<u32, (Rational, Rational)>>;
+type DeductionFactors<'a> = BTreeMap<(Key<'a>, &'a str), Rational>;
 
-fn apply_deductions<'a>(ledger: &mut Ledger<'a>, deductions: Deductions<'a>) {
-    for ((key, _, _), (gross, discount)) in deductions {
-        let cap = gross.min(discount);
-        let row = ledger.get_mut(&key).unwrap();
-        row.deduction += &cap;
-        row.tax -= cap;
+fn apply_deductions<'a>(
+    ledger: &mut Ledger<'a>,
+    deductions: Deductions<'a>,
+    revised: bool,
+) -> DeductionFactors<'a> {
+    let mut factors = BTreeMap::new();
+    for ((key, home), months) in deductions {
+        let gross: Rational = months.values().map(|(gross, _)| gross).sum();
+        let discount: Rational = if revised {
+            months.values().map(|(_, discount)| discount).sum()
+        } else {
+            months
+                .values()
+                .map(|(gross, discount)| gross.min(discount))
+                .sum()
+        };
+        let cap = gross.clone().min(discount);
+        if revised && gross != ratio(0, 1) {
+            factors.insert((key, home), &cap / gross);
+        }
+        if let Some(row) = ledger.get_mut(&key) {
+            row.deduction += &cap;
+            row.tax -= cap;
+        }
     }
+    factors
 }
 
 fn evaluate<'a>(
@@ -657,35 +774,52 @@ fn evaluate<'a>(
         step["phase_amounts"] = json!({});
         if let Some((scenario, _)) = a.local {
             if req.operation != Operation::Acconto {
-                let (r, manual, minimum) = rates
-                    .find(asset, scenario, req.year)?
+                let (r, manual, minimum) = req
+                    .find_rate(rates, asset, scenario, req.year)?
                     .ok_or_else(|| rate_issue("missing_rate", asset, scenario, req.year))?;
                 set_minimum(&mut out.current_minima, &asset.comune, minimum)
                     .map_err(|_| rate_issue("minimum_conflict", asset, scenario, req.year))?;
-                let (tax, parts) = book(&mut out.annual, &mut current_d, a, r, manual)?;
+                let (tax, parts) = book(
+                    &mut out.annual,
+                    &mut current_d,
+                    a,
+                    r,
+                    manual,
+                    req.revised_assessment,
+                )?;
                 step["phase_amounts"]["annual"] =
                     json!({"rate_per_100000":r.per_100000,"source":r.source,"parts":parts});
                 step["rate_source"] = json!(r.source);
                 step["rate_per_100000"] = json!(r.per_100000);
+                step["exempt"] = json!(r.per_100000 == 0);
                 step["tax_cents"] = exact(&tax);
             }
             if req.operation != Operation::Annual && a.month <= 6 {
-                match rates.find(asset, scenario, req.year - 1)? {
-                    Some((r, manual, minimum)) => {
+                match req.find_rate(rates, asset, scenario, req.year - 1) {
+                    Ok(Some((r, manual, minimum))) => {
                         set_minimum(&mut out.prior_minima, &asset.comune, minimum).map_err(
                             |_| rate_issue("minimum_conflict", asset, scenario, req.year - 1),
                         )?;
-                        let (tax, parts) = book(&mut out.advance, &mut advance_d, a, r, manual)?;
+                        let (tax, parts) = book(
+                            &mut out.advance,
+                            &mut advance_d,
+                            a,
+                            r,
+                            manual,
+                            req.revised_assessment,
+                        )?;
                         step["phase_amounts"]["advance"] =
                             json!({"rate_per_100000":r.per_100000,"source":r.source,"parts":parts});
                         step["advance_rate_source"] = json!(r.source);
                         if req.operation == Operation::Acconto {
-                            step["tax_cents"] = exact(&tax)
+                            step["tax_cents"] = exact(&tax);
+                            step["exempt"] = json!(r.per_100000 == 0);
                         }
                     }
-                    None => {
-                        let issue =
-                            rate_issue("missing_previous_rate", asset, scenario, req.year - 1);
+                    missing => {
+                        let issue = missing.err().unwrap_or_else(|| {
+                            rate_issue("missing_previous_rate", asset, scenario, req.year - 1)
+                        });
                         if req.operation == Operation::Acconto {
                             return Err(issue);
                         }
@@ -697,8 +831,31 @@ fn evaluate<'a>(
         }
         out.trace.push(step);
     }
-    apply_deductions(&mut out.annual, current_d);
-    apply_deductions(&mut out.advance, advance_d);
+    let annual = apply_deductions(&mut out.annual, current_d, req.revised_assessment);
+    let advance = apply_deductions(&mut out.advance, advance_d, req.revised_assessment);
+    if req.revised_assessment {
+        for (item, step) in assessed.iter().zip(&mut out.trace) {
+            let (Some(home), Some((_, code))) = (item.home, item.local) else {
+                continue;
+            };
+            let key = ((item.asset.comune.as_str(), code), home.id.as_str());
+            for (phase, factors) in [("annual", &annual), ("advance", &advance)] {
+                let Some(details) = step["phase_amounts"].get_mut(phase) else {
+                    continue;
+                };
+                let rate = details["rate_per_100000"].as_i64().unwrap();
+                if let (Some(factor), Some(parts)) =
+                    (factors.get(&key), details["parts"].as_array_mut())
+                {
+                    for part in parts {
+                        let gross = &item.base * &item.share * &item.reduction / ratio(12, 1)
+                            * ratio(rate, 100000);
+                        part["deduction_cents"] = exact(&(gross * factor));
+                    }
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -824,7 +981,22 @@ fn calculate(mut req: Request) -> Result<Value> {
     let mut payment_total = 0i64;
     let mut rows = Vec::new();
     let mut threshold_issue = None;
-    let mut payment_ready = req.operation != Operation::Annual;
+    let pending_publication: BTreeSet<_> = assessed
+        .iter()
+        .filter(|item| item.local.is_some())
+        .flat_map(|item| {
+            req.unverified_publications
+                .iter()
+                .filter(move |(year, comune)| {
+                    comune == &item.asset.comune
+                        && (*year == req.year && req.operation != Operation::Acconto
+                            || *year == req.year - 1
+                                && item.month <= 6
+                                && req.operation != Operation::Annual)
+                })
+        })
+        .collect();
+    let mut payment_ready = req.operation != Operation::Annual && pending_publication.is_empty();
     for (comune, tributo) in keys {
         let current = ledger.annual.get(&(comune, tributo));
         let prior = ledger.advance.get(&(comune, tributo));
@@ -971,7 +1143,8 @@ fn calculate(mut req: Request) -> Result<Value> {
         } else {
             remaining
         };
-        let candidate = count <= 99
+        let candidate = pending_publication.is_empty()
+            && count <= 99
             && count > 0
             && payable % 100 == 0
             && payable <= 999999999
@@ -988,7 +1161,7 @@ fn calculate(mut req: Request) -> Result<Value> {
                 Operation::Saldo => {
                     (regular || req.payments_confirmed)
                         && !missing
-                        && req.as_of >= day(req.year, 10, 28)
+                        && (req.revised_assessment || req.as_of >= day(req.year, 10, 28))
                         && req.as_of <= saldo_date
                 }
                 Operation::Annual => false,
@@ -1041,7 +1214,7 @@ fn calculate(mut req: Request) -> Result<Value> {
     }
     let mut result = json!({"status":"ok","core":env!("CARGO_PKG_VERSION"),"input_digest":digest(&req),
         "bundle_digest":digest(&req.bundle),"year":req.year,"operation":req.operation,"as_of":req.as_of,
-        "rows":rows,"trace":ledger.trace,"remaining_cents":total,"detail_version":1,
+        "rows":rows,"trace":ledger.trace,"remaining_cents":total,"detail_version":if req.revised_assessment {2} else {1},
         "advance_mode":req.advance_mode,
         "ordinary_balance_total_cents":if req.operation==Operation::Saldo {ordinary_total} else {None},"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
         "rounding_source":req.bundle.rounding_source,"installments_source":req.bundle.installments_source,
@@ -1049,6 +1222,9 @@ fn calculate(mut req: Request) -> Result<Value> {
     if req.bundle.calendar.is_some() {
         result["advance_due"] = json!(due_date);
         result["balance_due"] = json!(saldo_date);
+    }
+    if !pending_publication.is_empty() {
+        result["unverified_publications"] = json!(pending_publication);
     }
     Ok(result)
 }

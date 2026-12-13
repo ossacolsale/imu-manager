@@ -13,6 +13,111 @@
       "free_rent": 860,
       "agreed_rent": 860,
       "loan": 860
+    },
+    "reviewed": {
+      "F205": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308072b3af&nome=188_DIMUNIC-09mi25f205d.pdf",
+        "checked_on": "2026-12-13",
+        "sha256": "bb97152319cba645392904ecfb440001770ad38a23f90a7eb4bc146153408db4",
+        "restrictions": [
+          {
+            "scenario": "productive_d",
+            "reason": "Aliquota per teatri e sale cinematografiche",
+            "categories": [
+              "D/3"
+            ]
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Aliquota per immobili commerciali o produttivi utilizzati",
+            "categories": [
+              "C/1",
+              "C/3"
+            ]
+          },
+          {
+            "scenario": "agreed_rent",
+            "reason": "Verifica l’aliquota per le locazioni di categoria A/11",
+            "categories": [
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per immobili concessi in comodato a enti"
+          }
+        ]
+      },
+      "L219": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf",
+        "checked_on": "2026-12-13",
+        "sha256": "b20c2b534c22b96e0a0b85ff4eff25a77ca1ee2a0bff269f89c0a0d52098da08",
+        "restrictions": [
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "productive_d",
+            "reason": "Aliquota per attività di proiezione cinematografica",
+            "categories": [
+              "D/3"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+            "categories": [
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7"
+            ]
+          },
+          {
+            "scenario": "free_rent",
+            "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+            "categories": [
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7"
+            ]
+          },
+          {
+            "scenario": "agreed_rent",
+            "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+            "categories": [
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per immobili concessi in comodato a organizzazioni di volontariato"
+          }
+        ]
+      }
     }
   },
   "2026": {
@@ -45,6 +150,112 @@
       "TP"
     ],
     "fallback_source": "https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale/Indicazioni-versamento-seconda-rata-IMU-2026.pdf",
-    "carry_from": 2025
+    "carry_from": 2025,
+    "safeguard_by": "2026-07-31",
+    "reviewed": {
+      "F205": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf",
+        "checked_on": "2026-12-13",
+        "sha256": "e72ae6389e8e8b257375db0d2d375fc8235acd9f2c3e39defbaeb012ca6479dd",
+        "restrictions": [
+          {
+            "scenario": "productive_d",
+            "reason": "Aliquota per teatri e sale cinematografiche",
+            "categories": [
+              "D/3"
+            ]
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Aliquota per immobili commerciali o produttivi utilizzati",
+            "categories": [
+              "C/1",
+              "C/3"
+            ]
+          },
+          {
+            "scenario": "agreed_rent",
+            "reason": "Verifica l’aliquota per le locazioni di categoria A/11",
+            "categories": [
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per immobili concessi in comodato a enti"
+          }
+        ]
+      },
+      "L219": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080adbd51&nome=12490_DIMUNIC-12to26l219d.pdf",
+        "checked_on": "2026-12-13",
+        "sha256": "c35dfd927463084d2e52b0a7f9ad6c1b27095d54d37775620d6d4608b8758522",
+        "restrictions": [
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "productive_d",
+            "reason": "Aliquota per attività di proiezione cinematografica",
+            "categories": [
+              "D/3"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+            "categories": [
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7"
+            ]
+          },
+          {
+            "scenario": "free_rent",
+            "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+            "categories": [
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7"
+            ]
+          },
+          {
+            "scenario": "agreed_rent",
+            "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+            "categories": [
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per immobili concessi in comodato a organizzazioni di volontariato"
+          }
+        ]
+      }
+    }
   }
 }

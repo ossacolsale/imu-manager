@@ -12,6 +12,7 @@ import '../native/engine.dart';
 
 const _project = 'ossacolsale/imu-manager';
 const _publicKey = 'd5ABwiEQJQOdypQGUYUksP0r+gOB+V7Ij1UC+0YaCsQ=';
+const bundledFiscalVersion = 2;
 final officialRulesUrl = Uri.https(
   'raw.githubusercontent.com',
   '/$_project/refs/heads/fiscal-rules/latest.json',
@@ -74,6 +75,7 @@ class FiscalRuleStore {
     : directory = Directory(p.join(root.path, 'fiscal-rules'));
 
   final Directory directory;
+  Future<void> _installing = Future.value();
   static const maxBytes = 10 * 1024 * 1024;
   static bool fileName(String name) =>
       RegExp(r'^[1-9][0-9]{0,8}\.json$').hasMatch(name);
@@ -167,7 +169,13 @@ class FiscalRuleStore {
     return pack;
   }
 
-  Future<FiscalRules> install(Uint8List bytes, FiscalRules active) async {
+  Future<FiscalRules> install(Uint8List bytes, FiscalRules active) {
+    final installing = _installing.then((_) => _install(bytes, active));
+    _installing = installing.then<void>((_) {}, onError: (Object _) {});
+    return installing;
+  }
+
+  Future<FiscalRules> _install(Uint8List bytes, FiscalRules active) async {
     final pack = await verify(bytes);
     if (!pack.years.toSet().containsAll(active.years)) {
       throw StateError(
@@ -180,9 +188,18 @@ class FiscalRuleStore {
     ).open(mode: FileMode.append);
     try {
       await lock.lock(FileLock.blockingExclusive);
-      final current = await latest();
-      if (pack.version <= (current?.version ?? active.version)) {
+      final highest = (await files()).firstOrNull;
+      final highestVersion = highest == null
+          ? 0
+          : int.parse(p.basenameWithoutExtension(highest.path));
+      if (pack.version <= active.version || pack.version <= highestVersion) {
         throw StateError('Questo aggiornamento è già installato o superato.');
+      }
+      FiscalRules? current;
+      try {
+        current = await latest();
+      } on StateError {
+        // The version floor still includes any damaged file.
       }
       if (current != null && !pack.years.toSet().containsAll(current.years)) {
         throw StateError('L’aggiornamento non conserva le annualità attive.');

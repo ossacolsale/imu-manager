@@ -53,6 +53,7 @@ void main() {
     'as_of': phase == 'acconto' ? '2026-06-11' : '2026-12-13',
     'subject': 'sintetico',
     'complete': true,
+    'revised_assessment': true,
     'payments_confirmed': true,
     if (phase == 'saldo')
       'advance_mode': payments.isEmpty ? 'regular' : 'actual',
@@ -66,6 +67,37 @@ void main() {
         )
         .toList(),
   });
+
+  test(
+    'La detrazione ripartita tra abitazione e pertinenza riconcilia il rigo F24',
+    () async {
+      final home = {
+        ...garage,
+        'id': 'home',
+        'comune': 'F205',
+        'category': 'A/1',
+        'usage': 'main_home',
+        'income_cents': 50000,
+      };
+      final annex = {
+        ...garage,
+        'comune': 'F205',
+        'usage': 'appurtenance',
+        'main_home_id': 'home',
+        'income_cents': 10000,
+      };
+      final result = await calculate('saldo', [home, annex]);
+      final report = CalculationReport(result, snapshot);
+      final property = report.properties
+          .map((p) => p.rows.single.amounts.annual)
+          .toList();
+      // Lordo 571,20 + 114,24. Detrazione 200 ripartita in rapporto 5:1.
+      expect(property, unorderedEquals([40453, 8091]));
+      // Il rigo arrotonda a 485 euro. L'acconto arrotondato è 243 euro.
+      expect(report.adjustments.single.amounts.annual, -44);
+      expect(report.f24Rows.single['payment_cents'], 24200);
+    },
+  );
 
   test(
     'C/6 con rendita 63,83 al 100%, aliquota 1,06% e riconciliazione esatta',

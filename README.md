@@ -32,13 +32,13 @@ In **Calcolo** e **Storico** trovi subito acconto, saldo e imposta annuale per i
 
 **Esporta F24 per gruppo** raccoglie i documenti validi in uno ZIP. Seleziona anno, rata e scadenza. Puoi confermare un F24 **Da pagare** nel calcolo e includere esplicitamente gli F24 con stato sconosciuto. Nel ravvedimento, conferma la delega da pagare per renderla disponibile al gruppo.
 
-Per aliquote e soglie mancanti l’app consulta il MEF per codice catastale e anno. Un dubbio su una condizione locale blocca la fattispecie interessata. **Aggiorna i documenti MEF** ripete l’acquisizione. Con Poppler e Tesseract italiano installati, l’app può proporre un passaggio estratto dalle scansioni da verificare sul regolamento.
+L’app consulta il MEF per codice catastale e anno. Per il saldo verifica che l’indice copra il termine di pubblicazione. Se offline è disponibile solo una copia precedente, l’importo resta una simulazione. Un dubbio su una condizione locale blocca la fattispecie interessata. **Aggiorna i documenti MEF** ripete l’acquisizione. Con Poppler e Tesseract italiano installati, l’app può proporre un passaggio estratto dalle scansioni da verificare sul regolamento.
 
 ### Regole fiscali aggiornabili
 
-Questa funzione è disponibile nel codice di sviluppo successivo alla v0.5.1.
+All’avvio l’app controlla il canale ufficiale in background, al massimo una volta ogni 24 ore. Al cambio d’anno effettua un controllo aggiuntivo se l’annualità appena iniziata è ancora da coprire. L’app segnala l’attivazione di una nuova versione.
 
-In **Opzioni → Aggiorna regole fiscali**, apri un pacchetto JSON firmato con **Importa pacchetto JSON** oppure usa **Cerca sul GitHub ufficiale**. L’importazione da file funziona anche offline. L’app verifica firma, checksum, compatibilità e progressione della versione prima di attivare il pacchetto. Il backup include anche le versioni installate.
+In **Opzioni → Aggiorna regole fiscali** trovi la versione attiva, la data dell’ultimo controllo riuscito e l’interruttore degli aggiornamenti automatici. Puoi usare **Cerca sul GitHub ufficiale** o importare un pacchetto JSON firmato anche offline. L’app verifica firma, checksum, compatibilità e progressione della versione prima di attivare il pacchetto. Il backup include le versioni installate.
 
 Se mancano regole per l’anno corrente, l’app lo segnala e lascia disponibili gli anni già supportati. Consulta le [istruzioni di pubblicazione dei pacchetti](docs/FISCAL-PACKAGES.md).
 
@@ -54,7 +54,7 @@ Il controllo ministeriale verifica il tracciato. La verifica del calcolo IMU rim
 
 In **Opzioni → Esportazione PDF** puoi attivare **Allega pagina QR F24Q (sperimentale)**. L’allegato contiene i dati fiscali della delega e può essere letto da chiunque vi abbia accesso. Per licenze, riferimenti e versioni consulta le [attribuzioni](docs/F24-ATTRIBUTION.md).
 
-L’apertura migra gli archivi esistenti. Il wizard consente di aggiungere più titolari insieme e proporre il diritto complementare di usufrutto o nuda proprietà. I dati dei terreni usano il reddito dominicale per il calcolo.
+L’apertura migra gli archivi esistenti. Puoi consultare i documenti storici. Per un nuovo F24 da pagare parti da un calcolo aggiornato. Il wizard consente di aggiungere più titolari insieme e proporre il diritto complementare di usufrutto o nuda proprietà. Per i terreni agricoli chiede i dati ancora necessari sulla delimitazione o sulle altre esenzioni.
 
 In **Archivio dati** puoi cambiare cartella o copia di lavoro. Il percorso viene ricordato al riavvio. Con `IMU_DATA_DIR` impostato, la variabile prevale sulla preferenza. Il backup include la cache MEF e i pacchetti fiscali installati. Il ripristino accetta anche le versioni precedenti del formato. Chiudi l’app prima di sincronizzare la cartella su un altro dispositivo. Il perimetro fiscale e i blocchi sono in [docs/COVERAGE.md](docs/COVERAGE.md).
 

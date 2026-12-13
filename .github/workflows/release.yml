@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
@@ -31,6 +35,7 @@ jobs:
       contents: write
     outputs:
       commit: ${{ steps.tag.outputs.commit }}
+      replaces: ${{ steps.tag.outputs.replaces }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -40,13 +45,24 @@ jobs:
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG")
+          if [[ $(jq -r '.object.type' <<< "$ref") == tag ]]; then
+            tag_sha=$(jq -r '.object.sha' <<< "$ref")
+            message=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq .message)
+            replaces=$(git interpret-trailers --parse <<< "$message" | sed -n 's/^Replaces-Release: //p')
+            if [[ -n "$replaces" ]]; then
+              [[ "$replaces" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$replaces" != "$TAG" ]]
+              [[ $(printf '%s\n' "$replaces" "$TAG" | sort -V | head -n 1) == "$replaces" ]]
+              echo "replaces=$replaces" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       - name: Prepara la bozza della release
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "IMU Manager $TAG" --notes "Pacchetti Windows e Linux x64 con checksum SHA-256. Questa versione migliora il riepilogo dei calcoli, l’anagrafica F24 e la gestione dei conti cointestati. La copertura fiscale e i casi che richiedono verifica sono documentati nel repository."
+            --title "IMU Manager $TAG" --notes-from-tag
 
   linux:
     needs: release
@@ -168,32 +184,37 @@ jobs:
         run: gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY (Get-ChildItem imu-manager-windows-x64* -File).Name --clobber
 
   publish:
-    needs: [linux, windows]
+    needs: [release, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
+      REPLACES: ${{ needs.release.outputs.replaces }}
     steps:
       - name: Pubblica la release ufficiale
         run: |
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/imu-assets"
+          assets="$RUNNER_TEMP/imu-assets"
+          mkdir "$assets"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq \
+            '.assets[] | select(.state == "uploaded" and .size > 0) | .name' > "$assets/names"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'imu-manager-*' --dir "$assets"
+          cd "$assets"
           for name in imu-manager-linux-x64.{tar.gz,run,deb} imu-manager-windows-x64{.zip,-setup.exe}; do
-            grep -Fx "$name" "$RUNNER_TEMP/imu-assets"
-            grep -Fx "$name.sha256" "$RUNNER_TEMP/imu-assets"
+            grep -Fx "$name" names
+            grep -Fx "$name.sha256" names
+            checksum=$(tr -d '\r\n' < "$name.sha256")
+            [[ "${checksum:0:64}" =~ ^[a-f0-9]{64}$ && "${checksum:64}" == "  $name" ]]
+            printf '%s  %s\n' "${checksum:0:64}" "$name" | sha256sum --strict --check -
           done
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
-      - name: Rimuovi le release precedenti e gli artefatti temporanei
-        if: env.TAG == 'v0.5.1'
+          published=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          [[ "$published" == false ]]
+      - name: Rimuovi la release sostituita
+        if: env.REPLACES != ''
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/imu-releases"
-          for old in v0.3.0 v0.4.0 v0.4.1 v0.5.0; do
-            if grep -Fxq "$old" "$RUNNER_TEMP/imu-releases"; then
-              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
-            fi
-          done
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '.artifacts[].id' > "$RUNNER_TEMP/imu-artifacts"
-          while IFS= read -r artifact; do
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact"
-          done < "$RUNNER_TEMP/imu-artifacts"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq \
+            '.[] | select(.draft == false) | .tag_name' > "$RUNNER_TEMP/imu-releases"
+          if grep -Fxq "$REPLACES" "$RUNNER_TEMP/imu-releases"; then
+            gh release delete "$REPLACES" --repo "$GITHUB_REPOSITORY" --yes
+          fi

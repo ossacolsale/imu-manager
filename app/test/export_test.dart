@@ -52,6 +52,8 @@ void main() {
               'category': '',
               'usage': 'available',
               'income_cents': 4000,
+              'inside_farmland_zone': false,
+              'farmland_exemption': false,
             },
           ]
           .map(
@@ -78,6 +80,7 @@ void main() {
     'as_of': '2026-12-13',
     'subject': 'sintetico',
     'complete': true,
+    'revised_assessment': true,
     'payments_confirmed': false,
     'advance_mode': 'regular',
     'assets': selected,
@@ -102,7 +105,7 @@ void main() {
     expect(complex['status'], 'ok', reason: jsonEncode(complex));
     // €185 + €260 Stato + €103 Comune + €479 garage + €36 terreno.
     expect(complex['payment_total_cents'], 106300);
-    expect(complex['detail_version'], 1);
+    expect(complex['detail_version'], 2);
     final rows = (complex['rows'] as List).cast<Json>();
     for (final (tributo, amount) in [
       ('3912', 18500),
@@ -126,6 +129,18 @@ void main() {
     expect(annual['parts'].map((p) => p['tributo']).toSet(), {'3925', '3930'});
     final date = DateTime(2026, 12, 16);
     final ordinaryFile = await telematicF24(ordinary, person, date);
+    final historical = {...ordinary, 'detail_version': 1};
+    final provisional = {...ordinary, 'payment_candidate': false};
+    for (final blocked in [historical, provisional]) {
+      await expectLater(
+        officialF24([(blocked, person)], qr: true),
+        throwsStateError,
+      );
+      await expectLater(
+        Future.sync(() => telematicF24(blocked, person, date)),
+        throwsStateError,
+      );
+    }
     expect(ordinaryFile.length, 7600);
     await save('ordinario.f24', ordinaryFile);
     final complexFile = await telematicF24(complex, person, date);

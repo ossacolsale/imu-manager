@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imu_manager/imu/calculations.dart';
+import 'package:imu_manager/imu/mef.dart';
 import 'package:imu_manager/main.dart';
 import 'package:imu_manager/native/engine.dart';
 import 'package:imu_manager/reports/documents.dart';
@@ -60,18 +61,31 @@ void main() {
         },
       );
     }
+    await db.mef.directory.create();
     for (final y in [2025, 2026]) {
-      await db.saveManual(
-        year: y,
-        comune: 'H501',
-        scenario: 'ordinary',
-        category: 'C/6',
-        conditions: [],
-        localCase: '',
-        rate: 1060,
-        minimum: 1200,
-        inclusive: true,
-        source: 'Aliquota per collaudo sintetico del riepilogo',
+      final index = utf8.encode('Indice MEF sintetico per la prova $y');
+      await File('${db.mef.directory.path}/$y-H501.json').writeAsString(
+        jsonEncode({
+          'year': y,
+          'comune': 'H501',
+          'status': 'effective',
+          'parser_version': mefParserVersion,
+          'policy_digest': y == 2025
+              ? db.rules.mef[y]!.digest
+              : '${db.rules.mef[y]!.digest}:${db.rules.mef[2025]!.digest}',
+          'source': 'Aliquota per collaudo sintetico del riepilogo',
+          'index_body': base64Encode(index),
+          'index_sha256': checksum(index),
+          'index_checked_on': '$y-10-29',
+          'publish_by': '$y-10-28',
+          'publication_verified': true,
+          'rates': {'ordinary': 1060},
+          'regulation': {
+            'verified_for_year': y,
+            'minimum_cents': 1200,
+            'inclusive': 1,
+          },
+        }),
       );
     }
     Json? savedBalance;

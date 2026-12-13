@@ -91,6 +91,10 @@ Json? parseMefRates(String raw, int year, String town) {
   }
 
   final header = listing.substring(0, lastBaseEnd);
+  final farmland = RegExp(
+    r'\bComune (totalmente|parzialmente) delimitato \((?:TD|PD)\) ai sensi della Circolare del Ministero',
+    caseSensitive: false,
+  ).firstMatch(header);
   if (RegExp(_number).allMatches(header).length != ordinaryCount) {
     restrict(
       '*',
@@ -166,7 +170,7 @@ Json? parseMefRates(String raw, int year, String town) {
       if (lower.contains('tipo contratto: locazione a canone libero')) {
         applies = ['free_rent'];
       } else if (RegExp(
-        r'tipo contratto:\s*locazione\b.{0,100}\bn\.\s*431/1998',
+        r'tipo contratto:\s*locazione\b.{0,125}\bn\.\s*431/1998',
       ).hasMatch(lower)) {
         applies = ['agreed_rent'];
       } else if (lower.contains('tipo contratto: comodato')) {
@@ -301,7 +305,15 @@ Json? parseMefRates(String raw, int year, String town) {
   }
   // An interpreted category-only rate remains usable when the unresolved
   // benefit concerns another type of premises.
-  return {'rates': base, 'variants': variants, 'restrictions': restrictions};
+  return {
+    'rates': base,
+    'variants': variants,
+    'restrictions': restrictions,
+    if (farmland != null)
+      'farmland_territory': farmland[1]!.toLowerCase() == 'totalmente'
+          ? 'entire'
+          : 'partial',
+  };
 }
 
 Json? unresolvedMefRule(Json data, String scenario, String category) {

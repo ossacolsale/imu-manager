@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -12,7 +13,7 @@ import 'mef_policy.dart';
 const _host = 'www1.finanze.gov.it';
 const _path =
     '/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu';
-const mefParserVersion = 3;
+const mefParserVersion = 4;
 
 Uri mefIndex(int year, String code) =>
     Uri.https(_host, '$_path/risultato.htm', {'anno': '$year', 'cc': code});
@@ -38,6 +39,8 @@ class MefRates {
     Directory? legacy,
     required this.policy,
     required this.bundledPolicy,
+    this.clock = DateTime.now,
+    this.download,
   }) : directory = Directory(p.join(root.path, 'mef-v1')),
        legacyDirectory = legacy == null
            ? null
@@ -46,6 +49,51 @@ class MefRates {
   final Directory? legacyDirectory;
   final Map<int, MefPolicy> policy;
   final Map<int, MefPolicy> bundledPolicy;
+  final DateTime Function() clock;
+  final Future<Uint8List> Function(Uri)? download;
+  Future<Uint8List> _fetch(HttpClient client, Uri uri) =>
+      download?.call(uri) ?? _download(client, uri);
+  final _pending = <(int, String), Future<Json>>{};
+
+  bool definitive(Json? data, int year, DateTime date) {
+    final limit = policy[year]?.publishBy;
+    final consulted = DateTime.tryParse('${data?['index_checked_on']}');
+    final civilDate = DateTime(date.year, date.month, date.day);
+    final now = clock();
+    return limit != null &&
+        civilDate.isAfter(limit) &&
+        consulted != null &&
+        consulted.isAfter(limit) &&
+        !consulted.isAfter(DateTime(now.year, now.month, now.day)) &&
+        data != null &&
+        _catalogHtml(data) != null &&
+        data['publication_verified'] == true &&
+        data['publish_by'] == limit.toIso8601String().substring(0, 10) &&
+        data['parser_version'] == mefParserVersion;
+  }
+
+  Json? reviewed(int year, String code, Json? acquired) {
+    final entry = policy[year]?.reviewed(code);
+    if (entry == null ||
+        acquired == null ||
+        (acquired['acquisition_status'] != null &&
+            acquired['index_body'] == null))
+      return entry;
+    return acquired['status'] == 'effective' &&
+            entry['sha256'] == acquired['sha256']
+        ? entry
+        : null;
+  }
+
+  bool verifiedPublication(Json? data, int year, String code, DateTime date) {
+    if (definitive(data, year, date)) return true;
+    final entry = reviewed(year, code, data);
+    final today = DateTime(date.year, date.month, date.day);
+    return entry != null &&
+        today.isAfter(policy[year]!.publishBy) &&
+        !DateTime.parse(entry['checked_on'] as String).isAfter(clock());
+  }
+
   static bool cacheName(String filename) =>
       RegExp(r'^\d{4}-[A-Z][0-9]{3}\.json$').hasMatch(filename);
 
@@ -102,9 +150,15 @@ class MefRates {
           decoded['comune'] != code) {
         return null;
       }
-      if (decoded['policy_digest'] != _policyDigest(year) &&
-          !(decoded['policy_digest'] == null && _isBundledPolicy(year))) {
-        return null;
+      final samePolicy =
+          decoded['policy_digest'] == _policyDigest(year) ||
+          (decoded['policy_digest'] == null && _isBundledPolicy(year));
+      if (!samePolicy) {
+        if (!['effective', 'carried'].contains(decoded['status']) ||
+            _catalogHtml(decoded) == null)
+          return null;
+        decoded.remove('publication_verified');
+        decoded.remove('parser_version');
       }
       if (decoded['document'] case final String original) {
         if (sha256.convert(base64Decode(original)).toString() !=
@@ -127,7 +181,28 @@ class MefRates {
       if (migrate && decoded['parser_version'] != mefParserVersion) {
         final edition = decoded['effective_year'] as int? ?? year;
         if (edition != year && decoded['status'] == 'carried') {
-          final prior = edition == policy[year]?.carryFrom
+          final html = _catalogHtml(decoded);
+          final rows = html == null
+              ? <List<String>>[]
+              : _indexRows(html, regulatory: false);
+          final absent =
+              rows.isEmpty &&
+              html?.contains(
+                    "Non ci sono prospetti delle aliquote relativi all'anno selezionato.",
+                  ) ==
+                  true;
+          final ineffective =
+              rows.length == 1 &&
+              _effectiveProspect(
+                    rows.single,
+                    policy[year]!,
+                    html!,
+                    code,
+                    decoded['sha256'] as String?,
+                  ) ==
+                  _Effectiveness.ineffective;
+          final prior =
+              (absent || ineffective) && edition == policy[year]?.carryFrom
               ? await cached(edition, code)
               : null;
           if (prior?['parser_version'] == mefParserVersion &&
@@ -136,6 +211,7 @@ class MefRates {
               ...decoded,
               ..._rateData(prior!),
               'parser_version': mefParserVersion,
+              'publication_verified': false,
             });
         }
         final html = _catalogHtml(decoded);
@@ -144,7 +220,14 @@ class MefRates {
         if (indexedName != null && original is String) {
           final rows = _indexRows(html!, regulatory: false);
           if (rows.length == 1 &&
-              _effectiveProspect(rows.single, policy[year]!, html, code)) {
+              _effectiveProspect(
+                    rows.single,
+                    policy[year]!,
+                    html,
+                    code,
+                    decoded['sha256'] as String?,
+                  ) ==
+                  _Effectiveness.effective) {
             final parsed = await _interpret(original, year, indexedName);
             if (parsed != null)
               return await _save(year, code, {
@@ -171,6 +254,38 @@ class MefRates {
     String code,
     DateTime today, {
     bool refresh = false,
+    bool requireDefinitive = false,
+  }) async {
+    final key = (year, code);
+    final pending = _pending[key];
+    if (pending != null) {
+      final result = await pending;
+      if (!requireDefinitive ||
+          definitive(result, year, today) ||
+          result['acquisition_status'] != null)
+        return result;
+    }
+    final request = _acquire(
+      year,
+      code,
+      today,
+      refresh: refresh,
+      requireDefinitive: requireDefinitive,
+    );
+    _pending[key] = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_pending[key], request)) _pending.remove(key);
+    }
+  }
+
+  Future<Json> _acquire(
+    int year,
+    String code,
+    DateTime today, {
+    required bool refresh,
+    required bool requireDefinitive,
   }) async {
     if (!_valid(year, code)) return {'status': 'interpretation'};
     final rules = policy[year]!;
@@ -180,18 +295,25 @@ class MefRates {
     try {
       if (local != null &&
           !refresh &&
-          local['rates'] != null &&
-          local['parser_version'] == mefParserVersion) {
+          local['parser_version'] == mefParserVersion &&
+          (definitive(local, year, today) ||
+              (!requireDefinitive && local['rates'] != null))) {
+        if (definitive(local, year, today)) return local;
         return await _withRegulation(client, year, code, local);
       }
-      final indexBytes = await _download(client, index);
+      final indexBytes = await _fetch(client, index);
       final html = latin1.decode(indexBytes);
       final town = _town(html, code);
+      final checked = clock();
+      final checkedDate = DateTime(checked.year, checked.month, checked.day);
       final metadata = <String, dynamic>{
         'year': year,
         'comune': code,
         'index': '$index',
-        'acquired': DateTime.now().toUtc().toIso8601String(),
+        'acquired': checked.toUtc().toIso8601String(),
+        'index_checked_on': checkedDate.toIso8601String().substring(0, 10),
+        'approve_by': rules.approveBy.toIso8601String().substring(0, 10),
+        'publish_by': rules.publishBy.toIso8601String().substring(0, 10),
         'index_body': base64Encode(indexBytes),
         'index_sha256': sha256.convert(indexBytes).toString(),
         if (town != null) 'town': town,
@@ -223,29 +345,47 @@ class MefRates {
           'key': link.group(1)!,
           'nome': link.group(2)!,
         });
-        final pdf = await _download(client, source);
         metadata.addAll({
           'source': '$source',
           'document_url': '$source',
           'published': fields[2],
           'approved': fields[1],
+        });
+        final Uint8List pdf;
+        try {
+          pdf = await _fetch(client, source);
+        } on IOException {
+          return await _save(year, code, {
+            ...metadata,
+            'status': 'interpretation',
+            'acquisition_status': 'unavailable',
+          });
+        } on TimeoutException {
+          return await _save(year, code, {
+            ...metadata,
+            'status': 'interpretation',
+            'acquisition_status': 'network',
+          });
+        }
+        metadata.addAll({
           'document': base64Encode(pdf),
           'sha256': sha256.convert(pdf).toString(),
         });
-        if (_notes(fields).isNotEmpty &&
-                !RegExp(
-                  r'^(INEFFICACE PER IL|INAPPLICABILE PER IL)',
-                ).hasMatch(_notes(fields)) ||
-            RegExp(r'ERRATA|AUTOTUTELA|DISSESTO').hasMatch(_notes(fields)) ||
-            _date(fields[1]) == null ||
-            _date(fields[2]) == null) {
+        final effective = _effectiveProspect(
+          fields,
+          rules,
+          html,
+          code,
+          metadata['sha256'] as String,
+        );
+        if (effective == _Effectiveness.review) {
           return await _withRegulation(client, year, code, {
             ...metadata,
             'status': 'interpretation',
             'parser_version': mefParserVersion,
           });
         }
-        if (_effectiveProspect(fields, rules, html, code)) {
+        if (effective == _Effectiveness.effective) {
           final normalized = await pdfText(pdf);
           final parsed = normalized == null
               ? null
@@ -255,7 +395,11 @@ class MefRates {
             if (parsed != null) ...parsed,
             'town': town,
             'parser_version': mefParserVersion,
-            'status': parsed == null ? 'interpretation' : 'effective',
+            'status': 'effective',
+            'publication_verified': checkedDate.isAfter(rules.publishBy),
+            if (rules.safeguard(code, metadata['sha256'] as String)
+                case final Json proof)
+              'effective_source': proof['source'],
           });
         }
         metadata['index_status'] = 'ineffective';
@@ -263,8 +407,12 @@ class MefRates {
         metadata['index_status'] = 'absent';
       }
       final todayCivil = DateTime(today.year, today.month, today.day);
-      if (!todayCivil.isAfter(rules.publishBy)) {
-        return {...metadata, 'status': 'publication_open'};
+      if (!todayCivil.isAfter(rules.publishBy) ||
+          !checkedDate.isAfter(rules.publishBy)) {
+        return await _save(year, code, {
+          ...metadata,
+          'status': 'publication_open',
+        });
       }
       if (rules.baseRates case final Json rates) {
         return await _withRegulation(client, year, code, {
@@ -272,6 +420,7 @@ class MefRates {
           'town': town,
           'parser_version': mefParserVersion,
           'status': 'statutory',
+          'publication_verified': true,
           'source': rules.fallbackSource,
           'rates': rates,
         });
@@ -280,19 +429,26 @@ class MefRates {
       if (previousYear == null) {
         return {...metadata, 'status': 'not_published'};
       }
-      final prior = await acquire(previousYear, code, today, refresh: refresh);
+      final prior = await acquire(
+        previousYear,
+        code,
+        today,
+        refresh: refresh,
+        requireDefinitive: true,
+      );
       if (prior['rates'] == null) {
-        return {
+        return await _save(year, code, {
           ...metadata,
-          'status': prior['status'],
+          'status': 'interpretation',
           'source': prior['source'] ?? prior['index'],
-        };
+        });
       }
       return await _withRegulation(client, year, code, {
         ...metadata,
         'town': town,
         'parser_version': mefParserVersion,
         'status': 'carried',
+        'publication_verified': definitive(prior, previousYear, today),
         'source': prior['source'],
         'effective_source': rules.fallbackSource,
         'effective_year': previousYear,
@@ -319,6 +475,13 @@ class MefRates {
         ...?local,
         'acquisition_status': 'unavailable',
         'status': local?['status'] ?? 'unavailable',
+        'index': '$index',
+      };
+    } on TimeoutException {
+      return {
+        ...?local,
+        'acquisition_status': 'network',
+        'status': local?['status'] ?? 'network',
         'index': '$index',
       };
     } on StateError {
@@ -377,7 +540,7 @@ class MefRates {
       y,
       y == year && _catalogHtml(data) != null
           ? _catalogHtml(data)!
-          : latin1.decode(await _download(client, mefIndex(y, code))),
+          : latin1.decode(await _fetch(client, mefIndex(y, code))),
     );
     final checked = <Json>[];
     for (var y = year; y >= 2020; y--) {
@@ -415,7 +578,7 @@ class MefRates {
       final resolution = row.length > 6 ? _pdfLink.firstMatch(row[6]) : null;
       if (link == null) return {'status': 'interpretation', 'checked': checked};
       final reference = _pdfUri(link);
-      final original = await _download(client, reference);
+      final original = await _fetch(client, reference);
       final hash = sha256.convert(original).toString();
       final evidence = <String, dynamic>{
         'source': '$reference',
@@ -680,16 +843,28 @@ String _notes(List<String> fields) => fields[4]
     .trim()
     .toUpperCase();
 
-bool _effectiveProspect(
+enum _Effectiveness { effective, ineffective, review }
+
+_Effectiveness _effectiveProspect(
   List<String> fields,
   MefPolicy policy,
   String html,
   String code,
+  String? digest,
 ) {
   final approved = _date(fields[1]);
   final published = _date(fields[2]);
-  if (approved == null || published == null || _notes(fields).isNotEmpty)
-    return false;
+  final notes = _notes(fields);
+  if (approved == null ||
+      published == null ||
+      published.isBefore(approved) ||
+      RegExp(r'ERRATA|AUTOTUTELA|DISSESTO').hasMatch(notes)) {
+    return _Effectiveness.review;
+  }
+  if (RegExp(r'^(INEFFICACE PER IL|INAPPLICABILE PER IL)').hasMatch(notes))
+    return _Effectiveness.ineffective;
+  if (notes.isNotEmpty) return _Effectiveness.review;
+  if (published.isAfter(policy.publishBy)) return _Effectiveness.ineffective;
   final provinces = policy.deferredProvinces.join('|');
   final deferred =
       provinces.isNotEmpty &&
@@ -698,5 +873,13 @@ bool _effectiveProspect(
         caseSensitive: false,
       ).hasMatch(html);
   final limit = deferred ? policy.deferredApproveBy! : policy.approveBy;
-  return !approved.isAfter(limit) && !published.isAfter(policy.publishBy);
+  if (!approved.isAfter(limit)) return _Effectiveness.effective;
+  final safeguardBy = policy.safeguardBy;
+  if (safeguardBy != null &&
+      !approved.isAfter(safeguardBy) &&
+      digest != null &&
+      policy.safeguard(code, digest) != null) {
+    return _Effectiveness.effective;
+  }
+  return _Effectiveness.review;
 }
