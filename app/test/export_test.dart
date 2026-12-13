@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imu_manager/native/engine.dart';
 import 'package:imu_manager/people/iban.dart';
+import 'package:imu_manager/people/identity.dart';
 import 'package:imu_manager/reports/documents.dart';
 import 'package:imu_manager/reports/f24.dart';
 import 'package:imu_manager/reports/f24a0.dart';
@@ -141,6 +142,44 @@ void main() {
       'iban.f24',
       await telematicF24(ordinary, person, date, iban: iban),
     );
+
+    final legacy = {
+      ...person,
+      'born': (person['born'] as String).split('-').reversed.join('/'),
+      'sex': ' ${(person['sex'] as String).toLowerCase()} ',
+      'birth_province':
+          ' ${(person['birth_province'] as String).toLowerCase()} ',
+    };
+    final legacyPdf = f24Data(complex, legacy);
+    final canonicalPdf = f24Data(complex, person);
+    expect(legacyPdf.person, canonicalPdf.person);
+    expect(legacyPdf.rows, canonicalPdf.rows);
+    expect(await telematicF24(complex, legacy, date), complexFile);
+    final badProvince = {...legacy, 'birth_province': 'MILANO'};
+    for (final use in [
+      IdentityUse.archive,
+      IdentityUse.pdf,
+      IdentityUse.telematic,
+    ]) {
+      expect(
+        () => validatedIdentity(badProvince, use: use),
+        throwsA(
+          isA<IdentityIssue>().having(
+            (e) => e.field,
+            'campo',
+            'birth_province',
+          ),
+        ),
+      );
+    }
+    expect(
+      validatedIdentity({'first': 'Anna', 'last': 'Esempio'})['born'],
+      isNull,
+    );
+    expect(legacyBirthDate('19800102'), '1980-01-02');
+    expect(legacyBirthDate('02011980'), '1980-01-02');
+    expect(legacyBirthDate('01/02/23'), isNull);
+    expect(legacyBirthDate('1980-01-02 00:00:00.000'), '1980-01-02');
 
     final model = f24Data(complex, person);
     final qr = f24qText(model.person, model.rows);

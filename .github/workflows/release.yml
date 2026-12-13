@@ -1,4 +1,4 @@
-name: Prerelease portatile
+name: Release ufficiale
 
 on:
   push:
@@ -40,30 +40,37 @@ jobs:
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - name: Crea o riusa la prerelease
+      - name: Prepara la bozza della release
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "IMU Manager $TAG" --notes "Pacchetti portatili Linux e Windows x64, con checksum SHA-256. Copertura IMU ordinaria 2025–2026 e ravvedimento entro i tassi verificati. Prospetti MEF complessi, casi temporali incerti e versamenti tardivi non riconciliati possono richiedere verifica. Il PDF F24 ufficiale richiede un calcolo valido e un’anagrafica completa. Le anteprime restano contrassegnate." || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "IMU Manager $TAG" --notes "Pacchetti Windows e Linux x64 con checksum SHA-256. Questa versione migliora il riepilogo dei calcoli, l’anagrafica F24 e la gestione dei conti cointestati. La copertura fiscale e i casi che richiedono verifica sono documentati nel repository."
 
   linux:
     needs: release
     runs-on: ubuntu-24.04
+    container: debian:12
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: write
     steps:
+      - name: Dipendenze Debian
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils \
+            clang cmake ninja-build pkg-config build-essential libgtk-3-dev libsecret-1-dev gh
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.release.outputs.commit }}
           persist-credentials: false
       - name: Dipendenze e SDK
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libsecret-1-dev
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup override set "$RUST_VERSION"
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/imu-flutter"
           echo "$RUNNER_TEMP/imu-flutter/bin" >> "$GITHUB_PATH"
       - name: Compila e verifica
@@ -83,14 +90,14 @@ jobs:
           ! grep -F 'not found' "$RUNNER_TEMP/imu-ldd"
           nm -D "$bundle/lib/libimu_ffi.so" | grep -w imu_call_v1
           nm -D "$bundle/lib/libimu_ffi.so" | grep -w imu_f24a0_v1
-          cp tools/release-linux.txt "$bundle/AVVIO.txt"
-          cp -r docs/F24-ATTRIBUTION.md docs/licenses "$bundle/"
-          tar -czf imu-manager-linux-x64.tar.gz -C "$bundle" .
-          sha256sum imu-manager-linux-x64.tar.gz > imu-manager-linux-x64.tar.gz.sha256
-      - name: Pubblica asset Linux
+          tools/package-linux.sh "$bundle" "${TAG#v}"
+          dpkg-deb --info imu-manager-linux-x64.deb
+          sh ./imu-manager-linux-x64.run --help
+      - name: Carica pacchetti Linux nella release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" imu-manager-linux-x64.tar.gz imu-manager-linux-x64.tar.gz.sha256 --clobber
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" imu-manager-linux-x64.* --clobber
+
 
   windows:
     needs: release
@@ -139,12 +146,54 @@ jobs:
           Copy-Item docs/F24-ATTRIBUTION.md $bundle
           Copy-Item docs/licenses $bundle -Recurse
           Compress-Archive -Path "$bundle/*" -DestinationPath imu-manager-windows-x64.zip
-          $sum = (Get-FileHash imu-manager-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sum  imu-manager-windows-x64.zip" | Set-Content -Encoding ascii imu-manager-windows-x64.zip.sha256
+          $inno = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+          if (!(Test-Path $inno)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $version = $env:TAG.Substring(1)
+          & $inno "/DImuVersion=$version" tools/windows-installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in @('imu-manager-windows-x64.zip', 'imu-manager-windows-x64-setup.exe')) {
+            if (!(Test-Path $file) -or (Get-Item $file).Length -le 0) { throw "File assente: $file" }
+            $sum = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$sum  $file" | Set-Content -Encoding ascii "$file.sha256"
+          }
         env:
           IMU_DATA_DIR: ${{ runner.temp }}/imu-smoke
-      - name: Pubblica asset Windows
+      - name: Carica pacchetti Windows nella release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: gh release upload $env:TAG imu-manager-windows-x64.zip imu-manager-windows-x64.zip.sha256 --clobber
+        run: gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY (Get-ChildItem imu-manager-windows-x64* -File).Name --clobber
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Pubblica la release ufficiale
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/imu-assets"
+          for name in imu-manager-linux-x64.{tar.gz,run,deb} imu-manager-windows-x64{.zip,-setup.exe}; do
+            grep -Fx "$name" "$RUNNER_TEMP/imu-assets"
+            grep -Fx "$name.sha256" "$RUNNER_TEMP/imu-assets"
+          done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+      - name: Rimuovi le release precedenti e gli artefatti temporanei
+        if: env.TAG == 'v0.5.1'
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/imu-releases"
+          for old in v0.3.0 v0.4.0 v0.4.1 v0.5.0; do
+            if grep -Fxq "$old" "$RUNNER_TEMP/imu-releases"; then
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '.artifacts[].id' > "$RUNNER_TEMP/imu-artifacts"
+          while IFS= read -r artifact; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact"
+          done < "$RUNNER_TEMP/imu-artifacts"

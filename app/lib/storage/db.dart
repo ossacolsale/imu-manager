@@ -13,7 +13,7 @@ import '../native/engine.dart';
 import '../imu/mef.dart';
 import '../imu/mef_parser.dart';
 import '../assets/shares.dart';
-import '../people/fiscal_code.dart';
+import '../people/identity.dart';
 import '../people/iban.dart';
 
 String newId() => const Uuid().v4();
@@ -181,6 +181,12 @@ const _publicSchema = [
   'CREATE INDEX comune_nome ON territorio(name)',
 ];
 
+class BankAccountExists extends StateError {
+  BankAccountExists(this.id, this.iban) : super('L’IBAN è già registrato.');
+  final String id;
+  final String iban;
+}
+
 class Archive {
   Archive._(this.root, this.location, this._private, this._public, this.bundle);
   final Directory root;
@@ -344,6 +350,7 @@ class Archive {
     }
     for (final row in rows) {
       row.addAll(jsonDecode(row.remove('details') as String) as Json);
+      row.addAll(normalizeIdentity(row));
       row['groups'] = groups[row['id']] ?? <Json>[];
     }
     return rows;
@@ -387,13 +394,12 @@ class Archive {
       );
     if (holders.isEmpty) throw StateError('Seleziona almeno un titolare.');
     final id = account?['id'] as String? ?? newId();
-    if ((await _private.rows('SELECT id FROM conto WHERE iban=? AND id<>?', [
-      iban,
-      id,
-    ])).isNotEmpty) {
-      throw StateError(
-        'L’IBAN è già registrato. Apri il conto dalla scheda di un titolare per modificare le associazioni.',
-      );
+    final existing = (await _private.rows(
+      'SELECT id FROM conto WHERE iban=? AND id<>?',
+      [iban, id],
+    )).firstOrNull;
+    if (existing != null) {
+      throw BankAccountExists(existing['id'] as String, iban);
     }
     if (account == null) {
       await _private.customStatement(
@@ -428,6 +434,31 @@ class Archive {
       await _private.customStatement(
         'INSERT INTO conto_titolare VALUES (?,?) ON CONFLICT DO NOTHING',
         [id, holder],
+      );
+    }
+  });
+
+  Future<void> linkBankAccount(
+    BankAccountExists existing,
+    Set<String> holders,
+  ) => _private.transaction(() async {
+    final accounts = await _private.rows(
+      'SELECT id FROM conto WHERE id=? AND iban=?',
+      [existing.id, existing.iban],
+    );
+    if (accounts.isEmpty) throw StateError('Il conto è cambiato. Riprova.');
+    var changed = false;
+    for (final holder in holders) {
+      final inserted = await _private.customUpdate(
+        'INSERT INTO conto_titolare VALUES (?,?) ON CONFLICT DO NOTHING',
+        variables: [Variable(existing.id), Variable(holder)],
+      );
+      changed = changed || inserted > 0;
+    }
+    if (changed) {
+      await _private.customStatement(
+        'UPDATE conto SET revision=revision+1 WHERE id=?',
+        [existing.id],
       );
     }
   });
@@ -468,15 +499,7 @@ class Archive {
   }) => _private.transaction(() async {
     final now = stamp();
     final id = previous?['id'] ?? newId();
-    final data = {
-      ...values,
-      'cf': (values['cf'] as String?)?.trim().toUpperCase(),
-    };
-    if (data['cf'] == '') data['cf'] = null;
-    if (data['cf'] case final String cf) {
-      final issue = fiscalCodeProblem(cf, data);
-      if (issue != null) throw StateError(issue);
-    }
+    final data = validatedIdentity(values);
     final fields = [
       'first',
       'last',

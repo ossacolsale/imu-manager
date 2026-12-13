@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../native/engine.dart';
-import '../people/fiscal_code.dart';
+import '../people/identity.dart';
 import 'f24q.dart';
 
 const officialF24Version = 'f24-ade-semplificato-vettoriale-2';
@@ -37,6 +37,7 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
   Json result,
   Json person, {
   bool preview = false,
+  bool telematic = false,
 }) {
   final origin = result['operation'];
   final ravvedimento =
@@ -47,36 +48,14 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
       (!preview && !ravvedimento && result['payment_candidate'] != true)) {
     throw StateError('Serve un calcolo fiscalmente verificato.');
   }
-  String requiredField(String key, String label) {
-    final value = (person[key] as String? ?? '')
-        .trim()
-        .toUpperCase()
-        .replaceAll('’', "'");
-    if (value.isEmpty && !preview)
-      throw StateError('Completa $label nei dati anagrafici.');
-    if (value.runes.any((r) => r < 32 || r > 255)) {
-      throw StateError(
-        'Il modello non riesce a rappresentare tutti i caratteri di $label.',
-      );
-    }
-    return value;
-  }
-
-  final code = requiredField('cf', 'il codice fiscale');
-  final first = requiredField('first', 'il nome');
-  final last = requiredField('last', 'il cognome');
-  final place = requiredField('birth_place', 'il luogo di nascita');
-  final province = requiredField('birth_province', 'la provincia di nascita');
-  final sex = requiredField('sex', 'il sesso anagrafico');
-  final born = requiredField('born', 'la data di nascita');
-  final problem = fiscalCodeProblem(code, person);
-  if (!preview && problem != null) throw StateError(problem);
-  if (!preview &&
-      (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(born) ||
-          !RegExp(r'^[A-Z]{2}$').hasMatch(province) ||
-          !['M', 'F'].contains(sex))) {
-    throw StateError('Controlla data, provincia e sesso nei dati anagrafici.');
-  }
+  final identity = validatedIdentity(
+    person,
+    use: preview
+        ? IdentityUse.preview
+        : telematic
+        ? IdentityUse.telematic
+        : IdentityUse.pdf,
+  );
   final usePayment = ravvedimento || result['payment_candidate'] == true;
   final rows = (result['rows'] as List)
       .cast<Json>()
@@ -110,15 +89,7 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
   }
 
   return (
-    person: {
-      'cf': code,
-      'first': first,
-      'last': last,
-      'birth_place': place,
-      'birth_province': province,
-      'sex': sex,
-      'born': born,
-    },
+    person: identity,
     rows: [
       for (final row in rows)
         {
@@ -217,13 +188,13 @@ List<List<Json>> f24Layout(Json result, Json person, {bool preview = false}) {
         );
       }
       if (code.length == 16) cells(113.10, 14.40, 104 + offset, code);
-      field(115, 126 + offset, 291, last);
-      field(418, 126 + offset, 145, first);
+      field(115, 126 + offset, f24NameWidths['last']!, last);
+      field(418, 126 + offset, f24NameWidths['first']!, first);
       if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(born)) {
         cells(113.10, 14.40, 151 + offset, '${parts[2]}${parts[1]}${parts[0]}');
       }
       field(242.5, 151 + offset, 14.5, sex, center: true);
-      field(273, 151 + offset, 254, place);
+      field(273, 151 + offset, f24NameWidths['birth_place']!, place);
       if (province.length == 2) cells(538.2, 14.2, 151 + offset, province);
       for (final (index, row) in pageRows.indexed) {
         final y = 214 + 12.0 * index + offset;

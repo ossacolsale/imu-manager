@@ -1,3 +1,8 @@
+class IdentityIssue extends StateError {
+  IdentityIssue(this.field, super.message);
+  final String field;
+}
+
 const _letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const _omocodia = 'LMNPQRSTUV';
 const _months = 'ABCDEHLMPRST';
@@ -30,14 +35,17 @@ const _oddLetters = [
   23,
 ];
 
-String? fiscalCodeProblem(String raw, Map<String, dynamic> data) {
+IdentityIssue? fiscalCodeProblem(String raw, Map<String, dynamic> data) {
   final cf = raw.trim().toUpperCase();
   if (cf.isEmpty) return null;
   final digits = '[0-9$_omocodia]';
   if (!RegExp(
     '^[A-Z]{6}${digits}{2}[$_months]${digits}{2}[A-Z]${digits}{3}[A-Z]\$',
   ).hasMatch(cf)) {
-    return 'Il codice fiscale deve avere 16 caratteri in un formato valido.';
+    return IdentityIssue(
+      'cf',
+      'Il codice fiscale deve avere 16 caratteri in un formato valido.',
+    );
   }
   var sum = 0;
   for (var i = 0; i < 15; i++) {
@@ -46,7 +54,10 @@ String? fiscalCodeProblem(String raw, Map<String, dynamic> data) {
     sum += i.isEven ? _oddLetters[value] : value;
   }
   if (_letters[sum % 26] != cf[15])
-    return 'Controlla il carattere finale del codice fiscale.';
+    return IdentityIssue(
+      'cf',
+      'Controlla il carattere finale del codice fiscale.',
+    );
 
   String plain(int index) => _omocodia.contains(cf[index])
       ? _omocodia.indexOf(cf[index]).toString()
@@ -58,20 +69,29 @@ String? fiscalCodeProblem(String raw, Map<String, dynamic> data) {
   final day = female ? encoded - 40 : encoded;
   final possible = DateTime.utc(2000 + year, month, day);
   if (possible.day != day || possible.month != month)
-    return 'La data nel codice fiscale è invalida.';
+    return IdentityIssue('cf', 'La data nel codice fiscale è invalida.');
   final born = DateTime.tryParse(data['born'] as String? ?? '');
   if (born != null &&
       (born.year % 100 != year || born.month != month || born.day != day)) {
-    return 'La data di nascita non coincide con il codice fiscale.';
+    return IdentityIssue(
+      'born',
+      'La data di nascita non coincide con il codice fiscale.',
+    );
   }
   if (data['sex'] case final String sex when sex.isNotEmpty) {
     if (sex != (female ? 'F' : 'M'))
-      return 'Il sesso anagrafico non coincide con il codice fiscale.';
+      return IdentityIssue(
+        'sex',
+        'Il sesso anagrafico non coincide con il codice fiscale.',
+      );
   }
   final territory = '${cf[11]}${plain(12)}${plain(13)}${plain(14)}';
   if (data['birth_code'] case final String code when code.isNotEmpty) {
     if (code != territory)
-      return 'Il luogo di nascita non coincide con il codice fiscale.';
+      return IdentityIssue(
+        'birth_place',
+        'Il luogo di nascita non coincide con il codice fiscale.',
+      );
   }
   String? namePart(Object? raw, {bool first = false}) {
     if (raw is! String || raw.isEmpty) return null;
@@ -92,9 +112,17 @@ String? fiscalCodeProblem(String raw, Map<String, dynamic> data) {
 
   final last = namePart(data['last']);
   final first = namePart(data['first'], first: true);
-  if ((last != null && cf.substring(0, 3) != last) ||
-      (first != null && cf.substring(3, 6) != first)) {
-    return 'Nome o cognome non coincidono con il codice fiscale.';
+  if (last != null && cf.substring(0, 3) != last) {
+    return IdentityIssue(
+      'last',
+      'Il cognome non coincide con il codice fiscale.',
+    );
+  }
+  if (first != null && cf.substring(3, 6) != first) {
+    return IdentityIssue(
+      'first',
+      'Il nome non coincide con il codice fiscale.',
+    );
   }
   return null;
 }

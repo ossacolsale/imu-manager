@@ -7,10 +7,13 @@ import '../storage/db.dart';
 import 'presentation.dart';
 import 'civil_input.dart';
 import '../people/picker.dart';
+import '../people/identity.dart';
+import '../people/people.dart';
 import '../reports/documents.dart';
 import '../reports/f24.dart';
 import '../reports/f24a0.dart';
 import '../reports/file_names.dart';
+import 'result_grid.dart';
 
 String f24Line(Json row) {
   String flag(String key) => row[key] == true ? 'Sì' : 'No';
@@ -267,24 +270,49 @@ class _RavvedimentoState extends State<Ravvedimento> {
                 const Text('Il capitale della rata risulta già riconciliato.')
               else ...[
                 Text(
-                  'Scadenza ${displayDate(preview['due_date'] as String?)} · ${preview['days']} giorni di ritardo',
+                  'Da versare ${euro(preview['payment_total_cents'] as int)}',
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
                 Text(
-                  'Imposta ${euro(preview['principal_cents'] as int)} · Sanzione ${euro(preview['penalty_cents'] as int)} · Interessi ${euro(preview['interest_cents'] as int)}',
+                  'Scadenza ${displayDate(preview['due_date'] as String?)} · ${preview['days']} giorni di ritardo',
                 ),
                 const SizedBox(height: 12),
-                SelectableText(
-                  f24Line((preview['rows'] as List).single as Json),
+                const Text('Importi in euro'),
+                ResultGrid(
+                  headings: const [
+                    'Comune',
+                    'Tributo',
+                    'Capitale',
+                    'Sanzioni',
+                    'Interessi',
+                  ],
+                  rows: [
+                    [
+                      Text(town ?? code),
+                      Text(tributo),
+                      reportCell(preview['principal_cents'] as int),
+                      reportCell(preview['penalty_cents'] as int),
+                      reportCell(preview['interest_cents'] as int),
+                    ],
+                  ],
+                ),
+                if (preview['payment_total_cents'] !=
+                    (preview['principal_cents'] as int) +
+                        (preview['penalty_cents'] as int) +
+                        (preview['interest_cents'] as int))
+                  Text(
+                    'Arrotondamento sul rigo F24 ${euro((preview['payment_total_cents'] as int) - (preview['principal_cents'] as int) - (preview['penalty_cents'] as int) - (preview['interest_cents'] as int))}',
+                  ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: busy ? null : () => exportRavvedimento(),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Genera F24'),
                 ),
                 OutlinedButton.icon(
                   onPressed: busy ? null : copy,
                   icon: const Icon(Icons.copy),
                   label: const Text('Copia rigo F24'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => exportRavvedimento(),
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: const Text('PDF F24 ufficiale'),
                 ),
                 OutlinedButton.icon(
                   onPressed: busy
@@ -399,9 +427,22 @@ class _RavvedimentoState extends State<Ravvedimento> {
           'Il prospetto è cambiato. Calcola di nuovo il ravvedimento.',
         );
       }
-      final taxpayer = (await widget.archive.people()).singleWhere(
-        (p) => p['id'] == person,
+      if (!mounted) return;
+      final taxpayer = await personForF24(
+        context,
+        widget.archive,
+        person!,
+        telematic ? IdentityUse.telematic : IdentityUse.pdf,
       );
+      if (!mounted || taxpayer == null) return;
+      final fresh = await widget.archive.previewRavvedimento(person!, entered!);
+      if (fresh['status'] != 'ok' ||
+          fresh['payment_total_cents'] != current['payment_total_cents'] ||
+          fresh['principal_cents'] != current['principal_cents']) {
+        throw StateError(
+          'Il prospetto è cambiato. Calcola di nuovo il ravvedimento.',
+        );
+      }
       if (telematic) {
         final accounts = (await widget.archive.bankAccounts(
           person!,

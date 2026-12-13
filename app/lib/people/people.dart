@@ -9,6 +9,7 @@ import '../reports/batch_f24.dart';
 import '../storage/db.dart';
 import 'picker.dart';
 import 'bank_accounts.dart';
+import 'identity.dart';
 
 class People extends StatefulWidget {
   const People(this.archive, {super.key});
@@ -399,17 +400,71 @@ class _GroupsState extends State<Groups> {
   }
 }
 
+Future<Json?> personForF24(
+  BuildContext context,
+  Archive archive,
+  String id,
+  IdentityUse use,
+) async {
+  Future<Json> current() async =>
+      (await archive.people()).singleWhere((person) => person['id'] == id);
+  final person = await current();
+  try {
+    validatedIdentity(person, use: use);
+    return person;
+  } on IdentityIssue catch (issue) {
+    if (!context.mounted) return null;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PersonEditor(
+          archive,
+          person: person,
+          documentUse: use,
+          initialIssue: issue,
+        ),
+      ),
+    );
+    return saved == true ? await current() : null;
+  }
+}
+
 class PersonEditor extends StatefulWidget {
-  const PersonEditor(this.archive, {super.key, this.person});
+  const PersonEditor(
+    this.archive, {
+    super.key,
+    this.person,
+    this.documentUse = IdentityUse.archive,
+    this.initialIssue,
+  });
   final Archive archive;
   final Json? person;
+  final IdentityUse documentUse;
+  final IdentityIssue? initialIssue;
   @override
   State<PersonEditor> createState() => _PersonEditorState();
 }
 
 class _PersonEditorState extends State<PersonEditor> {
   final form = GlobalKey<FormState>();
-  late final Json values = {...?widget.person};
+  late final Json values = normalizeIdentity({...?widget.person});
+  late IdentityIssue? issue = widget.initialIssue;
+  final birthSection = ExpansibleController();
+
+  String? errorFor(String key) => issue?.field == key ? issue?.message : null;
+
+  @override
+  void dispose() {
+    birthSection.dispose();
+    super.dispose();
+  }
+
+  void highlight(IdentityIssue problem) {
+    setState(() => issue = problem);
+    if (problem.field != 'first' && problem.field != 'last')
+      birthSection.expand();
+  }
+
   late final groupIds = personGroups(
     values,
   ).map((g) => g['id'] as String).toSet();
@@ -423,7 +478,9 @@ class _PersonEditorState extends State<PersonEditor> {
       title: widget.person == null
           ? 'Chi vuoi aggiungere?'
           : personName(widget.person),
-      caption: 'Bastano nome e cognome per iniziare.',
+      caption: widget.documentUse == IdentityUse.archive
+          ? 'Bastano nome e cognome per iniziare.'
+          : 'Completa il campo evidenziato. Al salvataggio riprenderà la generazione del documento.',
       child: Form(
         key: form,
         child: Panel(
@@ -432,6 +489,8 @@ class _PersonEditorState extends State<PersonEditor> {
             field('Cognome', 'last', required: true),
             ExpansionTile(
               title: const Text('Dati anagrafici'),
+              controller: birthSection,
+              initiallyExpanded: widget.initialIssue != null,
               children: [
                 field(
                   'Codice fiscale',
@@ -440,11 +499,23 @@ class _PersonEditorState extends State<PersonEditor> {
                 ),
                 ListTile(
                   title: const Text('Data di nascita'),
-                  subtitle: Text(
-                    displayDate(
-                      values['born'] as String?,
-                      empty: 'Facoltativa',
-                    ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        displayDate(
+                          values['born'] as String?,
+                          empty: 'Facoltativa',
+                        ),
+                      ),
+                      if (errorFor('born') case final String error)
+                        Text(
+                          error,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                    ],
                   ),
                   trailing: const Icon(Icons.calendar_today_outlined),
                   onTap: born,
@@ -472,15 +543,19 @@ class _PersonEditorState extends State<PersonEditor> {
                   initialValue: ['M', 'F'].contains(values['sex'])
                       ? values['sex'] as String
                       : '',
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Sesso anagrafico',
+                    errorText: errorFor('sex'),
                   ),
                   items: const [
                     DropdownMenuItem(value: '', child: Text('Non indicato')),
                     DropdownMenuItem(value: 'F', child: Text('F')),
                     DropdownMenuItem(value: 'M', child: Text('M')),
                   ],
-                  onChanged: (v) => values['sex'] = v == '' ? null : v,
+                  onChanged: (v) => setState(() {
+                    values['sex'] = v == '' ? null : v;
+                    if (issue?.field == 'sex') issue = null;
+                  }),
                 ),
               ],
             ),
@@ -571,10 +646,12 @@ class _PersonEditorState extends State<PersonEditor> {
       value: values[key] as String?,
       required: required,
       help: help,
+      error: errorFor(key),
       set: (v) {
         final raw = v.trim();
         values[key] = raw.isEmpty && !required ? null : raw;
         onChanged?.call();
+        if (issue?.field == key) setState(() => issue = null);
       },
     ),
   );
@@ -601,7 +678,11 @@ class _PersonEditorState extends State<PersonEditor> {
       values['born'] as String?,
       last: DateUtils.dateOnly(DateTime.now()),
     );
-    if (selected != null && mounted) setState(() => values['born'] = selected);
+    if (selected != null && mounted)
+      setState(() {
+        values['born'] = selected;
+        if (issue?.field == 'born') issue = null;
+      });
   }
 
   Future<void> editGroups() async {
@@ -633,11 +714,11 @@ class _PersonEditorState extends State<PersonEditor> {
           !RegExp(r'^\d{5}$').hasMatch(data['post_code'] as String)) {
         throw StateError('Il CAP italiano deve avere cinque cifre.');
       }
-      if (data['birth_province'] is String)
-        data['birth_province'] = (data['birth_province'] as String)
-            .toUpperCase();
+      validatedIdentity(data, use: widget.documentUse);
       await widget.archive.savePerson(data, previous: widget.person);
       if (mounted) Navigator.pop(context, true);
+    } on IdentityIssue catch (problem) {
+      if (mounted) highlight(problem);
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {

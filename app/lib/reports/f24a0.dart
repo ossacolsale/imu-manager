@@ -17,7 +17,7 @@ Future<Uint8List> telematicF24(
   DateTime date, {
   String? iban,
 }) {
-  final model = f24Data(result, person);
+  final model = f24Data(result, person, telematic: true);
   final asOf = civil(date);
   if (result['operation'] == null) {
     if (result['date'] != asOf) {

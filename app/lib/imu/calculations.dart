@@ -10,11 +10,13 @@ import '../reports/f24a0.dart';
 import '../reports/batch_f24.dart';
 import '../reports/file_names.dart';
 import '../people/people.dart';
+import '../people/identity.dart';
 import '../storage/db.dart';
 import 'presentation.dart';
 import '../people/picker.dart';
 import 'civil_input.dart';
 import 'calculation_report.dart';
+import 'result_grid.dart';
 import 'mef.dart';
 import 'mef_parser.dart';
 import 'advance_mode.dart';
@@ -1251,7 +1253,13 @@ class _HistoryState extends State<History> {
         if (result['ordinary_balance_total_cents'] case final int value) {
           parts.add('Saldo ordinario ${euro(value)}');
         }
-        if (advanceModes[mode] case final String label) parts.add(label);
+        if ((result['rows'] as List? ?? const []).cast<Json>().any(
+          (row) => (row['assumed_advance_cents'] as int? ?? 0) > 0,
+        )) {
+          parts.add('Acconto assunto come versato');
+        } else if (advanceModes[mode] case final String label) {
+          parts.add(label);
+        }
       }
     } on FormatException {
       // Preserve the history even if an old result cannot be previewed.
@@ -1312,7 +1320,9 @@ class CalculationDetail extends StatefulWidget {
 class _CalculationDetailState extends State<CalculationDetail> {
   late final result = jsonDecode(widget.calc['result'] as String) as Json;
   late final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
-  late final report = CalculationReport(result, snapshot);
+  late Json detailResult = result;
+  late CalculationReport report = CalculationReport(detailResult, snapshot);
+  final expandedProperties = <ReportProperty>{};
   late final rows = (result['rows'] as List).cast<Json>();
   late final f24Rows = rows.where((r) => r['payment_line'] == true).toList();
   bool get saldo => result['operation'] == 'saldo';
@@ -1349,99 +1359,113 @@ class _CalculationDetailState extends State<CalculationDetail> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Calcolo salvato')),
+    appBar: AppBar(
+      title: const Text('Calcolo salvato'),
+      actions: [
+        PopupMenuButton<String>(
+          tooltip: 'Altre azioni',
+          enabled: !busy,
+          onSelected: (choice) => switch (choice) {
+            'summary' => document(false),
+            'details' => document(false, includeDetails: true),
+            'preview' => document(true),
+            _ => changeAdvanceMode(),
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(
+              value: 'summary',
+              child: Text('Esporta riepilogo PDF'),
+            ),
+            const PopupMenuItem(
+              value: 'details',
+              child: Text('Esporta PDF con formule e fonti'),
+            ),
+            if ((result['remaining_cents'] as int) > 0)
+              const PopupMenuItem(
+                value: 'preview',
+                child: Text('Anteprima F24'),
+              ),
+            if (saldo)
+              const PopupMenuItem(
+                value: 'advance',
+                child: Text('Cambia modalità dell’acconto'),
+              ),
+          ],
+        ),
+      ],
+    ),
     body: PageBody(
-      title: mainAmount == null ? 'Saldo da verificare' : euro(mainAmount!),
+      title: fiscalReady
+          ? 'Da versare ${euro(payable)}'
+          : mainAmount == null
+          ? 'Saldo da verificare'
+          : euro(mainAmount!),
       caption:
           '${saldo ? 'Saldo ordinario' : phaseLabel(result['operation'] as String)} ${result['year']} · situazione al ${displayDate(result['as_of'] as String?)}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Panel(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              if (saldo) ...[
-                if (advanceMode != null) Text(advanceModes[advanceMode]!),
-                TextButton.icon(
-                  onPressed: busy ? null : changeAdvanceMode,
-                  icon: const Icon(Icons.tune),
-                  label: const Text('Cambia modalità dell’acconto'),
+              if (fiscalReady) ...[
+                FilledButton.icon(
+                  onPressed: busy ? null : officialDocument,
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Genera F24'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : telematicDocument,
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: const Text('Esporta F24A0'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : copyF24,
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copia righi F24'),
                 ),
               ],
-              if (rows.isEmpty)
-                const Text(
-                  'Nessuna imposta dovuta per le fattispecie rilevate.',
-                ),
-              for (final row in rows)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${row['comune']} · tributo ${row['tributo']}'),
-                  subtitle: Text(
-                    [
-                      if (row['annual_cents'] is int)
-                        'Annuo ${euro(row['annual_cents'] as int)}',
-                      if (row['advance_cents'] is int)
-                        'Acconto calcolato ${euro(row['advance_cents'] as int)}',
-                      if (!saldo || advanceMode == null)
-                        'Versato ${euro(row['paid_cents'] as int)}',
-                      if ((row['assumed_advance_cents'] as int? ?? 0) > 0)
-                        'Acconto assunto come versato ${euro(row['assumed_advance_cents'] as int)}',
-                      if ((row['declared_advance_cents'] as int? ?? 0) > 0)
-                        'Acconto dichiarato ${euro(row['declared_advance_cents'] as int)}',
-                      if ((row['documented_advance_cents'] as int? ?? 0) > 0)
-                        'Acconto con quietanza ${euro(row['documented_advance_cents'] as int)}',
-                      if (saldo &&
-                          advanceMode != null &&
-                          advanceMode != 'regular' &&
-                          row['remaining_cents'] !=
-                              row['ordinary_balance_cents'])
-                        'Residuo annuo ${euro(row['remaining_cents'] as int)}',
-                      if ((row['ordinary_balance_cents'] as int? ?? 0) > 0)
-                        'Saldo ordinario ${euro(row['ordinary_balance_cents'] as int)}',
-                      if ((row['advance_overpayment_cents'] as int? ?? 0) > 0)
-                        'Acconto eccedente ${euro(row['advance_overpayment_cents'] as int)}',
-                      if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
-                        'Acconto carente alla scadenza ${euro(row['advance_shortage_cents'] as int)}',
-                      if ((row['advance_outstanding_cents'] as int? ?? 0) > 0)
-                        'Capitale acconto residuo ${euro(row['advance_outstanding_cents'] as int)}',
-                      if (row['threshold_review'] == true)
-                        'Acconto vicino alla soglia: verifica se il regolamento consente il rinvio al saldo',
-                      if (row['unallocated_payment'] == true ||
-                          row['advance_late_unallocated'] == true)
-                        'Verifica l’imputazione alla rata del versamento registrato',
-                      if ((row['advance_late_cents'] as int? ?? 0) > 0)
-                        'Acconto registrato dopo la scadenza ${euro(row['advance_late_cents'] as int)}',
-                      if ((row['excess_cents'] as int? ?? 0) > 0)
-                        'Eccedenza ${euro(row['excess_cents'] as int)}',
-                      if (row['manual'] == true) 'Aliquota manuale documentata',
-                    ].join(' · '),
-                  ),
-                  trailing: Text(
-                    saldo && advanceMode != null
-                        ? (row['ordinary_balance_cents'] is int
-                              ? euro(row['ordinary_balance_cents'] as int)
-                              : 'Da verificare')
-                        : euro(row['remaining_cents'] as int),
-                  ),
+              if (rows.isNotEmpty)
+                OutlinedButton(
+                  onPressed: busy ? null : payment,
+                  child: const Text('Registra versamento'),
                 ),
             ],
           ),
-          for (final row in rows) ...[
-            if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
-              ListTile(
-                title: Text(
-                  'Regolarizza acconto · ${row['comune']} / ${row['tributo']}',
-                ),
-                onTap: () => openRavvedimento(row, 'acconto'),
+          if (registered)
+            const ListTile(
+              leading: Icon(Icons.check_circle_outline),
+              title: Text('Versamento registrato'),
+              subtitle: Text(
+                'Esegui un nuovo calcolo per aggiornare il residuo.',
               ),
-            if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
-                civil(DateTime.now()).compareTo("${result['year']}-12-16") > 0)
-              ListTile(
-                title: Text(
-                  'Regolarizza saldo · ${row['comune']} / ${row['tributo']}',
-                ),
-                onTap: () => openRavvedimento(row, 'saldo'),
+            )
+          else if (advanceMode case final String mode
+              when advanceModes[mode] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                rows.any(
+                      (row) => (row['assumed_advance_cents'] as int? ?? 0) > 0,
+                    )
+                    ? 'Acconto assunto come versato nel calcolo'
+                    : advanceModes[mode]!,
               ),
-          ],
+            ),
+          const SizedBox(height: 16),
+          _propertySummary(context),
+          if (report.f24Rows.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _f24Summary(context),
+          ] else if (result['operation'] != 'annual' &&
+              (result['remaining_cents'] as int) > 0)
+            const ListTile(
+              title: Text('F24 non disponibile'),
+              subtitle: Text(
+                'Verifica la scadenza, i versamenti e le eventuali condizioni da completare.',
+              ),
+            ),
           if (result['threshold_diagnostic'] case final Json issue)
             ListTile(
               title: const Text('Verifica la soglia dell’acconto'),
@@ -1455,92 +1479,29 @@ class _CalculationDetailState extends State<CalculationDetail> {
             ListTile(
               title: const Text('Completa le aliquote dell’acconto'),
               subtitle: const Text(
-                'Il residuo annuo è disponibile. I righi F24 richiedono la verifica dell’acconto.',
+                'I righi F24 richiedono la verifica dell’acconto.',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => priorRate(issue),
             ),
-          if (fiscalReady) ...[
-            const SizedBox(height: 12),
-            Panel(
-              children: [
-                Text(
-                  'Righi F24 da riportare',
-                  style: Theme.of(context).textTheme.titleLarge,
+          for (final row in rows) ...[
+            if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
+              ListTile(
+                title: Text(
+                  'Regolarizza acconto ${row['comune']} / ${row['tributo']}',
                 ),
-                const Text(
-                  'Copia i dati nella sezione IMU o genera il modello ufficiale se l’anagrafica è completa.',
-                ),
-                for (final row in f24Rows)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: SelectableText(f24Text(row)),
-                  ),
-                const SizedBox(height: 8),
-                Text('Totale a debito ${euro(payable)}'),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'Confermo che questo F24 è ancora da pagare',
-                  ),
-                  value: unpaid,
-                  onChanged: busy
-                      ? null
-                      : (value) => confirmUnpaid(value == true),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : copyF24,
-                      icon: const Icon(Icons.copy),
-                      label: const Text('Copia righi F24'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : officialDocument,
-                      icon: const Icon(Icons.picture_as_pdf_outlined),
-                      label: const Text('PDF F24 ufficiale'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : telematicDocument,
-                      icon: const Icon(Icons.file_upload_outlined),
-                      label: const Text('Esporta F24A0'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ] else if ((result['remaining_cents'] as int) > 0)
-            const ListTile(
-              title: Text('Righi F24 non abilitati'),
-              subtitle: Text(
-                'Completa la verifica di aliquote e versamenti. Verifica la scadenza della rata e gli eventuali importi da regolarizzare.',
+                onTap: () => openRavvedimento(row, 'acconto'),
               ),
-            ),
-          if (registered)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text(
-                'Versamento registrato. Esegui un nuovo calcolo per vedere il residuo aggiornato.',
-              ),
-            ),
-          const SizedBox(height: 12),
-          ExpansionTile(
-            title: const Text('Dettaglio per immobile'),
-            children: [
-              if (!report.complete) const Text(CalculationReport.legacyNotice),
-              for (final item in report.properties) reportTile(item),
-              const ListTile(
-                title: Text('Liquidazione per Comune e tributo'),
-                subtitle: Text(
-                  'Detrazioni, soglia, arrotondamenti e versamenti sono esposti sui righi cui si applicano.',
+            if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
+                civil(DateTime.now()).compareTo("${result['year']}-12-16") > 0)
+              ListTile(
+                title: Text(
+                  'Regolarizza saldo ${row['comune']} / ${row['tributo']}',
                 ),
+                onTap: () => openRavvedimento(row, 'saldo'),
               ),
-              for (final item in report.settlements) reportTile(item),
-              ListTile(title: Text(report.total)),
-            ],
-          ),
+          ],
+          _references(),
           FutureBuilder(
             future: widget.archive.documents(widget.calc['id'] as String),
             builder: (context, snap) {
@@ -1554,7 +1515,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
                       title: Text(switch (doc['kind']) {
                         'f24_preview' => 'Anteprima F24',
                         'f24_official' => 'F24 ufficiale',
-                        _ => 'Prospetto analitico',
+                        _ => 'Riepilogo del calcolo',
                       }),
                       subtitle: Text(doc['created'] as String),
                       trailing: const Icon(Icons.download_outlined),
@@ -1572,42 +1533,277 @@ class _CalculationDetailState extends State<CalculationDetail> {
           ),
         ],
       ),
-      action: Wrap(
-        spacing: 12,
-        runSpacing: 10,
-        children: [
-          FilledButton.icon(
-            onPressed: busy ? null : () => document(false),
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: const Text('Esporta dettaglio del calcolo'),
-          ),
-          if ((result['remaining_cents'] as int) > 0)
-            OutlinedButton(
-              onPressed: busy ? null : () => document(true),
-              child: const Text('Anteprima F24'),
-            ),
-          if (rows.isNotEmpty)
-            OutlinedButton(
-              onPressed: busy ? null : payment,
-              child: const Text('Registra versamento'),
-            ),
-        ],
-      ),
     ),
   );
 
-  Widget reportTile(ReportSection item) => ExpansionTile(
-    title: Text(item.title),
-    subtitle: item.summary.isEmpty ? null : Text(item.summary),
-    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _propertySummary(BuildContext context) => Panel(
     children: [
-      for (final detail in item.details)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: SelectableText(detail),
+      Text(
+        'Importi per immobile',
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const SizedBox(height: 4),
+      const Text('Importi in euro'),
+      const SizedBox(height: 8),
+      const ResultGrid(headings: reportColumns, rows: []),
+      for (final property in report.properties) ...[
+        ResultGrid(
+          headings: reportColumns,
+          showHeadings: false,
+          rows: [
+            for (final (index, row) in property.rows.indexed)
+              reportCells(row, _propertyTitle(property, row, index == 0)),
+          ],
+        ),
+        if (expandedProperties.contains(property))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final period in property.periods) ...[
+                  Text(
+                    period.title,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  ResultGrid(
+                    headings: const ['Dato', 'Valore'],
+                    showHeadings: false,
+                    numericFrom: 2,
+                    rows: [
+                      for (final fact in period.facts)
+                        [Text(fact.label), SelectableText(fact.value)],
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const Divider(height: 1),
+      ],
+      for (final row in report.adjustments)
+        ResultGrid(
+          headings: reportColumns,
+          showHeadings: false,
+          rows: [
+            reportCells(
+              row,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(row.name),
+                  if (row.municipality != null) Text(row.municipality!),
+                  if (row.note != null) Text(row.note!),
+                ],
+              ),
+            ),
+          ],
+        ),
+      if (report.adjustments.isNotEmpty)
+        const Text(CalculationReport.adjustmentNote),
+      const Divider(),
+      ResultGrid(
+        headings: reportColumns,
+        showHeadings: false,
+        rows: [
+          [
+            const Text('Totale', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox.shrink(),
+            reportCell(report.totals.advance),
+            reportCell(report.totals.balance),
+            reportCell(report.totals.annual),
+          ],
+        ],
+      ),
+      if (report.accontoNote case final String note) Text(note),
+      if ([
+        report.totals.advance,
+        report.totals.balance,
+        report.totals.annual,
+      ].contains(null))
+        const Text(CalculationReport.missingNote),
+      if (!report.complete) ...[
+        const Text(CalculationReport.legacyNotice),
+        if (snapshot['input'] is Json)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: busy ? null : regenerateDetail,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Rigenera dettaglio dagli input originali'),
+            ),
+          ),
+      ],
+    ],
+  );
+
+  Widget _propertyTitle(ReportProperty property, ReportRow row, bool first) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (first && property.periods.isNotEmpty)
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                alignment: Alignment.centerLeft,
+              ),
+              onPressed: () => setState(() {
+                if (!expandedProperties.remove(property))
+                  expandedProperties.add(property);
+              }),
+              child: Row(
+                children: [
+                  Expanded(child: Text(row.name)),
+                  Icon(
+                    expandedProperties.contains(property)
+                        ? Icons.expand_less
+                        : Icons.expand_more,
+                    size: 18,
+                  ),
+                ],
+              ),
+            )
+          else if (first)
+            Text(row.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (row.municipality case final String town)
+            Text(town, style: Theme.of(context).textTheme.bodySmall),
+          if (row.note case final String note)
+            Text(note, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      );
+
+  Widget _f24Summary(BuildContext context) => Panel(
+    children: [
+      Text(
+        fiscalReady
+            ? 'Righi F24 da riportare'
+            : 'Righi F24 del calcolo salvato',
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const SizedBox(height: 8),
+      ResultGrid(
+        headings: const [
+          'Comune',
+          'Tributo',
+          'Immobili',
+          'Detrazione',
+          'A debito',
+        ],
+        rows: [
+          for (final row in report.f24Rows)
+            [
+              Text(
+                (snapshot['municipalities'] as Json?)?[row['comune']]
+                        as String? ??
+                    row['comune'] as String,
+              ),
+              Text(row['tributo'] as String),
+              Text('${row['count']}'),
+              reportCell(row['deduction_cents'] as int? ?? 0),
+              reportCell(row['payment_cents'] as int),
+            ],
+        ],
+      ),
+      const Divider(),
+      Text('Totale a debito ${euro(payable)}', textAlign: TextAlign.right),
+      if (fiscalReady)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Confermo che questo F24 è ancora da pagare'),
+          value: unpaid,
+          onChanged: busy ? null : (value) => confirmUnpaid(value == true),
+        )
+      else
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text(
+            'Per generare un F24 pagabile, verifica la scadenza e aggiorna il calcolo.',
+          ),
         ),
     ],
   );
+
+  Widget _references() => ExpansionTile(
+    title: const Text('Liquidazione, fonti e riferimenti'),
+    children: [
+      for (final (row, facts) in report.settlements)
+        ExpansionTile(
+          title: Text('${row.name} / ${row.tribute}'),
+          children: [
+            ResultGrid(
+              headings: reportColumns,
+              rows: [reportCells(row, Text(row.name))],
+            ),
+            for (final fact in facts)
+              ListTile(title: Text(fact.label), trailing: Text(fact.value)),
+          ],
+        ),
+      for (final source in report.sources)
+        ListTile(
+          dense: true,
+          title: Text(source.label),
+          subtitle: source.reference == null ? null : Text(source.reference!),
+          trailing: source.link == null ? null : const Icon(Icons.open_in_new),
+          onTap: source.link == null
+              ? null
+              : () => launchUrl(
+                  source.link!,
+                  mode: LaunchMode.externalApplication,
+                ),
+        ),
+    ],
+  );
+
+  Future<void> regenerateDetail() async {
+    setState(() => busy = true);
+    try {
+      final original = snapshot['input'] as Json;
+      final rebuilt = await engine('calculate', original);
+      final originalRows = (result['rows'] as List).cast<Json>();
+      final candidateRows = {
+        for (final row in (rebuilt['rows'] as List? ?? const []).cast<Json>())
+          row['key']: row,
+      };
+      if (rebuilt['status'] != 'ok' ||
+          rebuilt['input_digest'] != result['input_digest'] ||
+          rebuilt['remaining_cents'] != result['remaining_cents'] ||
+          candidateRows.length != originalRows.length ||
+          originalRows.any(
+            (row) => row.entries.any(
+              (field) =>
+                  jsonEncode(field.value) !=
+                  jsonEncode(candidateRows[row['key']]?[field.key]),
+            ),
+          )) {
+        throw StateError(
+          'Il motore non può ricostruire il dettaglio con gli input e gli importi originali.',
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        detailResult = {
+          ...result,
+          'detail_version': rebuilt['detail_version'],
+          'trace': rebuilt['trace'],
+          'rows': [
+            for (final row in originalRows)
+              {...row, 'settlement': candidateRows[row['key']]?['settlement']},
+          ],
+        };
+        report = CalculationReport(detailResult, snapshot);
+        expandedProperties.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Dettaglio ricostruito dagli input originali.'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   String documentName(String kind, Json person) => exportName(
     switch (kind) {
@@ -1804,45 +2000,16 @@ class _CalculationDetailState extends State<CalculationDetail> {
     try {
       if (!await f24IsCurrent())
         throw StateError('Ricalcola l’IMU con i dati e i versamenti correnti.');
-      var person = (await widget.archive.people()).singleWhere(
-        (p) => p['id'] == widget.calc['persona'],
+      if (!mounted) return;
+      final person = await personForF24(
+        context,
+        widget.archive,
+        widget.calc['persona'] as String,
+        IdentityUse.pdf,
       );
+      if (person == null || !mounted) return;
       final qr = await widget.archive.f24QrEnabled();
-      Uint8List? bytes;
-      try {
-        bytes = await officialF24([(result, person)], qr: qr);
-      } on StateError catch (problem) {
-        if (!mounted) return;
-        final amended = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Completa il modello F24'),
-            content: Text(problem.message),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Chiudi'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Apri anagrafica'),
-              ),
-            ],
-          ),
-        );
-        if (amended != true || !mounted) return;
-        final updated = await Navigator.push<bool>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => PersonEditor(widget.archive, person: person),
-          ),
-        );
-        if (updated != true) return;
-        person = (await widget.archive.people()).singleWhere(
-          (p) => p['id'] == widget.calc['persona'],
-        );
-        bytes = await officialF24([(result, person)], qr: qr);
-      }
+      final bytes = await officialF24([(result, person)], qr: qr);
       if (!await f24IsCurrent())
         throw StateError('Il calcolo è cambiato. Aggiorna il saldo.');
       await widget.archive.saveDocument(
@@ -1866,9 +2033,14 @@ class _CalculationDetailState extends State<CalculationDetail> {
       if (!await f24IsCurrent())
         throw StateError('Aggiorna il calcolo prima di esportare il file.');
       final id = widget.calc['persona'] as String;
-      final person = (await widget.archive.people()).singleWhere(
-        (p) => p['id'] == id,
+      if (!mounted) return;
+      final person = await personForF24(
+        context,
+        widget.archive,
+        id,
+        IdentityUse.telematic,
       );
+      if (person == null || !mounted) return;
       final accounts = (await widget.archive.bankAccounts(
         id,
       )).where((a) => (a['iban'] as String).startsWith('IT')).toList();
@@ -1888,18 +2060,22 @@ class _CalculationDetailState extends State<CalculationDetail> {
     }
   }
 
-  Future<void> document(bool preview) async {
+  Future<void> document(bool preview, {bool includeDetails = false}) async {
     setState(() => busy = true);
     try {
       final who = snapshot['identity'] as Json;
       final bytes = preview
           ? await f24Preview(result, who)
-          : await analytical(result, snapshot);
+          : await analytical(
+              detailResult,
+              snapshot,
+              includeDetails: includeDetails,
+            );
       final kind = preview ? 'f24_preview' : 'prospetto';
       await widget.archive.saveDocument(
         widget.calc['id'] as String,
         kind,
-        preview ? f24Version : '1',
+        preview ? f24Version : 'riepilogo-2',
         bytes,
       );
       await exportPdf(bytes, documentName(kind, who));

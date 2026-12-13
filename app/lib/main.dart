@@ -37,8 +37,8 @@ class ImuManager extends StatelessWidget {
     supportedLocales: const [Locale('it')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff146856)),
-      scaffoldBackgroundColor: const Color(0xfff6f8f6),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff012d65)),
+      scaffoldBackgroundColor: const Color(0xfff6f8fa),
       useMaterial3: true,
       inputDecorationTheme: const InputDecorationTheme(
         border: OutlineInputBorder(),
@@ -132,7 +132,25 @@ class _HomeState extends State<Home> {
     );
     return Scaffold(
       appBar: AppBar(
-        title: const Text('IMU Manager'),
+        title: Semantics(
+          label: 'IMU Manager',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/brand/symbol.png',
+                height: 22,
+                excludeFromSemantics: true,
+              ),
+              const SizedBox(width: 8),
+              Image.asset(
+                'assets/brand/wordmark.png',
+                height: 22,
+                excludeFromSemantics: true,
+              ),
+            ],
+          ),
+        ),
         actions: [
           ActionsMenu(
             label: 'Opzioni',
@@ -247,26 +265,13 @@ class _HomeState extends State<Home> {
           margin: EdgeInsets.zero,
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.home_work_outlined,
-                  size: 38,
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Da dove inizi?',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: busy ? null : startHolding,
-                  icon: const Icon(Icons.add_home_outlined),
-                  label: const Text('Aggiungi un immobile'),
-                ),
-              ],
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: busy ? null : startHolding,
+                icon: const Icon(Icons.add_home_outlined),
+                label: const Text('Aggiungi un immobile'),
+              ),
             ),
           ),
         ),

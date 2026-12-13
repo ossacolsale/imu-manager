@@ -73,6 +73,32 @@ void main() {
     await archive.saveBankAccount(account, 'Conto di prova', iban, {ids[0]});
     expect(await archive.bankAccounts(ids[1]), isEmpty);
     expect((await archive.bankAccounts(ids[0])).single['preferred'], 1);
+    BankAccountExists? duplicate;
+    try {
+      await archive.saveBankAccount(null, 'Altro nome', iban.toLowerCase(), {
+        ids[1],
+      });
+    } on BankAccountExists catch (found) {
+      duplicate = found;
+    }
+    expect(duplicate, isNotNull);
+    final beforeLink = (await archive.bankAccounts(ids[0])).single;
+    await archive.linkBankAccount(duplicate!, {ids[1]});
+    await archive.linkBankAccount(duplicate, {ids[1]});
+    final afterLink = (await archive.bankAccounts(ids[1])).single;
+    expect(afterLink['id'], account['id']);
+    expect(afterLink['label'], 'Conto di prova');
+    expect(afterLink['holders'], unorderedEquals(ids));
+    expect(afterLink['revision'], (beforeLink['revision'] as int) + 1);
+    expect((await archive.bankAccounts(ids[0])).single['preferred'], 1);
+    await expectLater(
+      archive.saveBankAccount(beforeLink, 'Conto di prova', iban, {ids[0]}),
+      throwsStateError,
+    );
+    await expectLater(
+      archive.saveBankAccount(afterLink, 'Conto di prova', iban, {}),
+      throwsStateError,
+    );
     await archive.setF24QrEnabled(true);
     final image = await archive.backup();
     final restored = await archive.restore(image);

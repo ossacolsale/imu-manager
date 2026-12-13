@@ -135,7 +135,7 @@ void main() {
     expect(computed['remaining_cents'], 47900);
     await tap('Calcola IMU');
     await visible('Calcolo salvato');
-    expect(find.text('€ 479,00'), findsWidgets);
+    expect(find.textContaining('€ 479,00'), findsWidgets);
     final now = DateTime.now();
     if (now.year == 2026 &&
         (now.month == 11 || now.month == 12 && now.day <= 16)) {

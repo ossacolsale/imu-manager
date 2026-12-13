@@ -1,10 +1,20 @@
 # IMU Manager
 
+<img src="app/assets/brand/logo.svg" alt="Logo IMU Manager" width="148">
+
 Applicazione offline per organizzare immobili e persone e calcolare l’IMU. Il catalogo pubblico e l’archivio privato sono distinti. Codice IMU Manager MIT. I materiali riutilizzati mantengono le rispettive [licenze](docs/F24-ATTRIBUTION.md).
 
-## Pacchetti portatili
+## Scarica IMU Manager
 
-Scarica ed estrai il pacchetto completo da [GitHub Releases](https://github.com/ossacolsale/imu-manager/releases), dove trovi anche il checksum SHA-256. Su Linux x86-64 avvia `./imu_manager` con GTK 3 disponibile. Su Windows x64 apri `imu_manager.exe` dalla cartella estratta. Verifiche e limiti della prerelease sono riportati nelle note.
+Apri [l’ultima versione ufficiale](https://github.com/ossacolsale/imu-manager/releases/latest) e scegli il pacchetto per il tuo sistema a 64 bit.
+
+| Sistema | Installazione | Versione portatile |
+| --- | --- | --- |
+| Windows | Apri `imu-manager-windows-x64-setup.exe` e scegli se installare per te o per tutti gli utenti. | Estrai lo ZIP e apri `imu_manager.exe`. |
+| Debian 12 e derivate compatibili | Apri il file `imu-manager-linux-x64.deb` con il gestore dei pacchetti oppure esegui `sudo apt install ./imu-manager-linux-x64.deb`. | Estrai il file `.tar.gz` e avvia `./imu_manager` dalla cartella estratta. |
+| Altre distribuzioni Linux compatibili | Esegui `sh imu-manager-linux-x64.run` per installare nella tua cartella utente e aggiungere l’app al menu. | Estrai il file `.tar.gz` e avvia `./imu_manager` dalla cartella estratta. |
+
+Su Linux servono GTK 3 e libsecret. I file `.sha256` permettono di verificare i download. I pacchetti portatili si avviano dalla cartella estratta e usano l’archivio locale dell’utente. Per scegliere dove conservare l’archivio usa **Opzioni → Archivio dati**.
 
 ## Compilazione locale
 
@@ -18,7 +28,7 @@ Installa Rust, Flutter stabile con supporto desktop Linux, CMake, Clang, Ninja, 
 
 In **Persone** puoi cercare, raggruppare o aprire una persona per vedere diritti, quote e periodi sui suoi immobili. Da quella scheda puoi aggiungere un immobile con il titolare preselezionato.
 
-In **Calcolo** e **Storico**, apri **Dettaglio per immobile** per controllare aliquote, basi, periodi e importi. **Esporta dettaglio del calcolo** salva lo stesso dettaglio in PDF. I righi di liquidazione spiegano detrazioni, soglia e arrotondamenti. Per il saldo distinguono anche l’acconto assunto da quello dichiarato o con quietanza.
+In **Calcolo** e **Storico** trovi subito acconto, saldo e imposta annuale per immobile. Apri un immobile per vedere i periodi, le quote e le aliquote. **Liquidazione, fonti e riferimenti** mostra detrazioni, soglie, arrotondamenti e versamenti. **Genera F24** è disponibile quando il calcolo è utilizzabile. Da **Altre azioni** puoi esportare il riepilogo PDF, anche con formule e fonti.
 
 **Esporta F24 per gruppo** raccoglie i documenti validi in uno ZIP. Seleziona anno, rata e scadenza. Puoi confermare un F24 **Da pagare** nel calcolo e includere esplicitamente gli F24 con stato sconosciuto. Nel ravvedimento, conferma la delega da pagare per renderla disponibile al gruppo.
 

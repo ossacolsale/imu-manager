@@ -93,6 +93,7 @@ class _BankAccountsState extends State<BankAccounts> {
   Future<void> edit([Json? account]) async {
     final people = await widget.archive.people();
     if (!mounted) return;
+    final byId = {for (final person in people) person['id']: person};
     var label = account?['label'] as String? ?? '';
     var iban = account?['iban'] as String? ?? '';
     final holders = (account?['holders'] as List<String>? ?? [id]).toSet();
@@ -121,21 +122,59 @@ class _BankAccountsState extends State<BankAccounts> {
                     set: (v) => iban = v,
                     error: error,
                   ),
-                  for (final person in people)
-                    CheckboxListTile(
-                      title: Text(personName(person)),
-                      value: holders.contains(person['id']),
-                      onChanged: busy
-                          ? null
-                          : (on) => update(() {
-                              final holder = person['id'] as String;
-                              if (on == true) {
-                                holders.add(holder);
-                              } else {
-                                holders.remove(holder);
-                              }
-                            }),
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Titolari',
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
+                  ),
+                  for (final holder in holders)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        byId[holder] == null
+                            ? 'Titolare archiviato'
+                            : personName(byId[holder]),
+                      ),
+                      trailing: IconButton(
+                        tooltip: account == null && holder == id
+                            ? 'Titolare della scheda corrente'
+                            : holders.length == 1
+                            ? 'Il conto deve avere almeno un titolare'
+                            : 'Rimuovi l’associazione con il titolare',
+                        icon: const Icon(Icons.person_remove_outlined),
+                        onPressed:
+                            busy ||
+                                holders.length == 1 ||
+                                account == null && holder == id
+                            ? null
+                            : () => update(() => holders.remove(holder)),
+                      ),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.person_add_alt),
+                      label: const Text('Aggiungi cointestatario'),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final person = await choosePerson(
+                                context,
+                                widget.archive,
+                                people: people,
+                                exclude: holders,
+                              );
+                              if (person != null && context.mounted) {
+                                update(
+                                  () => holders.add(person['id'] as String),
+                                );
+                              }
+                            },
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -161,6 +200,57 @@ class _BankAccountsState extends State<BankAccounts> {
                           holders,
                         );
                         if (context.mounted) Navigator.pop(context, true);
+                      } on BankAccountExists catch (existing) {
+                        if (!context.mounted) return;
+                        if (account != null) {
+                          update(() {
+                            busy = false;
+                            error =
+                                'L’IBAN appartiene a un altro conto già registrato.';
+                          });
+                          return;
+                        }
+                        final link = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('IBAN già registrato'),
+                            content: const Text(
+                              'Vuoi associare i titolari selezionati al conto esistente? Verranno mantenuti la denominazione e i titolari già registrati.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('Annulla'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Associa al conto'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (!context.mounted) return;
+                        if (link == true) {
+                          try {
+                            await widget.archive.linkBankAccount(
+                              existing,
+                              holders,
+                            );
+                            if (context.mounted) Navigator.pop(context, true);
+                            return;
+                          } catch (e) {
+                            if (context.mounted) {
+                              update(() {
+                                busy = false;
+                                error = e is StateError
+                                    ? e.message
+                                    : 'Impossibile associare il conto.';
+                              });
+                            }
+                            return;
+                          }
+                        }
+                        update(() => busy = false);
                       } catch (e) {
                         if (context.mounted)
                           update(() {
