@@ -8,13 +8,17 @@ const advanceModes = {
   'irregular': 'Acconto omesso, insufficiente o tardivo',
 };
 
-String recommendedAdvanceMode(Iterable<Json> payments, int year, String asOf) =>
+String recommendedAdvanceMode(
+  Iterable<Json> payments,
+  String advanceDeadline,
+  String asOf,
+) =>
     payments.any(
       (row) =>
           (row['date'] as String).compareTo(asOf) <= 0 &&
           (row['phase'] == 'acconto' ||
               (row['phase'] == 'annual' &&
-                  (row['date'] as String).compareTo('$year-06-16') <= 0)),
+                  (row['date'] as String).compareTo(advanceDeadline) <= 0)),
     )
     ? 'actual'
     : 'regular';

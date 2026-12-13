@@ -12,6 +12,7 @@ import '../reports/file_names.dart';
 import '../people/people.dart';
 import '../people/identity.dart';
 import '../storage/db.dart';
+import '../storage/fiscal_rules.dart';
 import 'presentation.dart';
 import '../people/picker.dart';
 import 'civil_input.dart';
@@ -78,12 +79,6 @@ const diagnostics = {
   'invalid_input': 'I dati non rispettano i vincoli del motore.',
 };
 
-int defaultYear(DateTime now) => now.year >= 2026 ? 2026 : 2025;
-String defaultPhase(DateTime now) =>
-    now.year > 2026 || now.month > 6 || (now.month == 6 && now.day > 16)
-    ? 'saldo'
-    : 'acconto';
-
 class Calculate extends StatefulWidget {
   const Calculate(this.archive, {super.key});
   final Archive archive;
@@ -92,8 +87,8 @@ class Calculate extends StatefulWidget {
 }
 
 class _CalculateState extends State<Calculate> {
-  late int year = defaultYear(DateTime.now());
-  late String phase = defaultPhase(DateTime.now());
+  late int year = widget.archive.rules.defaultYear(DateTime.now());
+  late String phase = widget.archive.rules.defaultPhase(DateTime.now());
   String? subject;
   String? subjectLabel;
   bool get groupSelected => subject?.startsWith("group:") == true;
@@ -127,14 +122,21 @@ class _CalculateState extends State<Calculate> {
           DropdownButtonFormField<int>(
             initialValue: year,
             decoration: const InputDecoration(labelText: 'Anno'),
-            items: const [
-              DropdownMenuItem(value: 2026, child: Text('2026')),
-              DropdownMenuItem(value: 2025, child: Text('2025')),
+            items: [
+              for (final y in widget.archive.rules.years)
+                DropdownMenuItem(value: y, child: Text('$y')),
             ],
-            onChanged: (v) => setState(() => year = v!),
+            onChanged: (v) => setState(() {
+              year = v!;
+              phase = widget.archive.rules.defaultPhase(
+                DateTime.now(),
+                year: year,
+              );
+            }),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            key: ValueKey(year),
             initialValue: phase,
             decoration: const InputDecoration(labelText: 'Calcolo'),
             items: [
@@ -186,7 +188,7 @@ class _CalculateState extends State<Calculate> {
                             advanceMode ??
                             recommendedAdvanceMode(
                               snapshot.data!,
-                              year,
+                              widget.archive.rules.deadline(year, 'acconto'),
                               civil(DateTime.now()),
                             ),
                         changed: busy
@@ -200,7 +202,7 @@ class _CalculateState extends State<Calculate> {
                       if (advanceMode == null &&
                           recommendedAdvanceMode(
                                 snapshot.data!,
-                                year,
+                                widget.archive.rules.deadline(year, 'acconto'),
                                 civil(DateTime.now()),
                               ) ==
                               'actual')
@@ -452,7 +454,7 @@ class _CalculateState extends State<Calculate> {
                 ? advanceMode ??
                       recommendedAdvanceMode(
                         await widget.archive.paymentsFor(id, year),
-                        year,
+                        widget.archive.rules.deadline(year, 'acconto'),
                         civil(date),
                       )
                 : null,
@@ -689,7 +691,7 @@ class _ManualRateState extends State<ManualRate> {
               initialValue: year,
               decoration: const InputDecoration(labelText: 'Anno'),
               items: [
-                for (final y in [2026, 2025, 2024])
+                for (final y in widget.archive.rules.rateYears)
                   DropdownMenuItem(value: y, child: Text('$y')),
               ],
               onChanged: (v) {
@@ -1094,7 +1096,7 @@ class _ActualPaymentState extends State<ActualPayment> {
                   initialValue: year,
                   decoration: const InputDecoration(labelText: 'Anno'),
                   items: [
-                    for (final y in [2026, 2025])
+                    for (final y in widget.archive.rules.years)
                       DropdownMenuItem(value: y, child: Text('$y')),
                   ],
                   onChanged: (v) => setState(() => year = v!),
@@ -1493,7 +1495,10 @@ class _CalculationDetailState extends State<CalculationDetail> {
                 onTap: () => openRavvedimento(row, 'acconto'),
               ),
             if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
-                civil(DateTime.now()).compareTo("${result['year']}-12-16") > 0)
+                civil(
+                      DateTime.now(),
+                    ).compareTo(FiscalRules.calculationDeadline(result)) >
+                    0)
               ListTile(
                 title: Text(
                   'Regolarizza saldo ${row['comune']} / ${row['tributo']}',

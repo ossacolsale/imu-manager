@@ -34,6 +34,14 @@ In **Calcolo** e **Storico** trovi subito acconto, saldo e imposta annuale per i
 
 Per aliquote e soglie mancanti l’app consulta il MEF per codice catastale e anno. Un dubbio su una condizione locale blocca la fattispecie interessata. **Aggiorna i documenti MEF** ripete l’acquisizione. Con Poppler e Tesseract italiano installati, l’app può proporre un passaggio estratto dalle scansioni da verificare sul regolamento.
 
+### Regole fiscali aggiornabili
+
+Questa funzione è disponibile nel codice di sviluppo successivo alla v0.5.1.
+
+In **Opzioni → Aggiorna regole fiscali**, apri un pacchetto JSON firmato con **Importa pacchetto JSON** oppure usa **Cerca sul GitHub ufficiale**. L’importazione da file funziona anche offline. L’app verifica firma, checksum, compatibilità e progressione della versione prima di attivare il pacchetto. Il backup include anche le versioni installate.
+
+Se mancano regole per l’anno corrente, l’app lo segnala e lascia disponibili gli anni già supportati. Consulta le [istruzioni di pubblicazione dei pacchetti](docs/FISCAL-PACKAGES.md).
+
 ### File Internet e allegato QR
 
 1. Dal calcolo utilizzabile o dal ravvedimento scegli **Esporta F24A0** e conferma la data prevista.
@@ -48,7 +56,7 @@ In **Opzioni → Esportazione PDF** puoi attivare **Allega pagina QR F24Q (speri
 
 L’apertura migra gli archivi esistenti. Il wizard consente di aggiungere più titolari insieme e proporre il diritto complementare di usufrutto o nuda proprietà. I dati dei terreni usano il reddito dominicale per il calcolo.
 
-In **Archivio dati** puoi cambiare cartella o copia di lavoro. Il percorso viene ricordato al riavvio. Con `IMU_DATA_DIR` impostato, la variabile prevale sulla preferenza. Il backup include la cache MEF e accetta le versioni precedenti del formato. Chiudi l’app prima di sincronizzare la cartella su un altro dispositivo. Il perimetro fiscale e i blocchi sono in [docs/COVERAGE.md](docs/COVERAGE.md).
+In **Archivio dati** puoi cambiare cartella o copia di lavoro. Il percorso viene ricordato al riavvio. Con `IMU_DATA_DIR` impostato, la variabile prevale sulla preferenza. Il backup include la cache MEF e i pacchetti fiscali installati. Il ripristino accetta anche le versioni precedenti del formato. Chiudi l’app prima di sincronizzare la cartella su un altro dispositivo. Il perimetro fiscale e i blocchi sono in [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Verifiche mirate
 

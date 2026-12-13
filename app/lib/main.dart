@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'imu/ravvedimento.dart';
 import 'people/people.dart';
 import 'reports/batch_f24.dart';
 import 'storage/db.dart';
+import 'storage/fiscal_rules.dart';
 import 'storage/location.dart';
 import 'storage/settings.dart';
 
@@ -166,6 +168,11 @@ class _HomeState extends State<Home> {
                     Icons.folder_open_outlined,
                   ),
                 const ActionEntry(
+                  'fiscal_rules',
+                  'Aggiorna regole fiscali',
+                  Icons.update,
+                ),
+                const ActionEntry(
                   'backup',
                   'Esporta backup',
                   Icons.download_outlined,
@@ -256,10 +263,29 @@ class _HomeState extends State<Home> {
   Widget start() => PageBody(
     title: 'La tua IMU, passo dopo passo',
     caption:
-        'Calcoli 2025 e 2026. Persone, immobili e documenti restano sul dispositivo.',
+        'Annualità supportate · ${archive.rules.years.reversed.join(' · ')}. '
+        'Persone, immobili e documenti restano sul dispositivo.',
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!archive.rules.supportsYear(DateTime.now().year)) ...[
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: Text(
+                'Servono regole fiscali per il ${DateTime.now().year}',
+              ),
+              subtitle: const Text(
+                'Le annualità già supportate sono disponibili.',
+              ),
+              trailing: TextButton(
+                onPressed: busy ? null : updateFiscalRules,
+                child: const Text('Aggiorna'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Card(
           color: Theme.of(context).colorScheme.primaryContainer,
           margin: EdgeInsets.zero,
@@ -297,6 +323,63 @@ class _HomeState extends State<Home> {
       ],
     ),
   );
+
+  Future<void> updateFiscalRules() async {
+    final source = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Aggiorna regole fiscali'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, 'file'),
+            child: const Text('Importa pacchetto JSON'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, 'github'),
+            child: const Text('Cerca sul GitHub ufficiale'),
+          ),
+        ],
+      ),
+    );
+    if (source == null || !mounted) return;
+    setState(() => busy = true);
+    try {
+      final Uint8List? bytes;
+      if (source == 'file') {
+        final file = await openFile(
+          acceptedTypeGroups: const [
+            XTypeGroup(
+              label: 'Pacchetto fiscale IMU Manager',
+              extensions: ['json'],
+            ),
+          ],
+        );
+        if (file == null) return;
+        if (await file.length() > FiscalRuleStore.maxBytes) {
+          throw StateError('Pacchetto fiscale troppo grande.');
+        }
+        bytes = await file.readAsBytes();
+      } else {
+        bytes = await archive.fiscalStore.download();
+      }
+      if (bytes != null) await archive.installFiscalRules(bytes);
+      if (!mounted) return;
+      if (bytes != null) setState(() => selected = 0);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            bytes == null
+                ? 'Nessun aggiornamento disponibile sul GitHub del progetto.'
+                : 'Regole fiscali aggiornate. Annualità ${archive.rules.years.reversed.join(', ')}.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   Future<bool> confirm(String title, String message, String action) async =>
       await showDialog<bool>(
@@ -358,6 +441,10 @@ class _HomeState extends State<Home> {
       }
       return;
     }
+    if (action == 'fiscal_rules') {
+      await updateFiscalRules();
+      return;
+    }
     if (action == 'location' && widget.preferences != null) {
       final next = await Navigator.push<Archive>(
         context,
@@ -390,7 +477,8 @@ class _HomeState extends State<Home> {
       await Navigator.push<bool>(
         context,
         MaterialPageRoute(
-          builder: (_) => ActualPayment(archive, defaultYear(DateTime.now())),
+          builder: (_) =>
+              ActualPayment(archive, archive.rules.defaultYear(DateTime.now())),
         ),
       );
       return;
@@ -398,7 +486,10 @@ class _HomeState extends State<Home> {
     if (action == 'rates') {
       await Navigator.push<void>(
         context,
-        MaterialPageRoute(builder: (_) => ManualRate(archive, 2026)),
+        MaterialPageRoute(
+          builder: (_) =>
+              ManualRate(archive, archive.rules.defaultYear(DateTime.now())),
+        ),
       );
       return;
     }

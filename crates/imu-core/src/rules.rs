@@ -1,4 +1,5 @@
 use super::{blocked, code_ok, invalid, source_ok, Asset, Result};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,6 +173,46 @@ impl Rate {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct PaymentCalendar {
+    year: i32,
+    advance_nominal: NaiveDate,
+    balance_nominal: NaiveDate,
+    advance_due: NaiveDate,
+    balance_due: NaiveDate,
+    holidays: BTreeSet<NaiveDate>,
+    source: String,
+}
+
+impl PaymentCalendar {
+    fn effective(&self, mut date: NaiveDate) -> NaiveDate {
+        use chrono::{Datelike, Weekday};
+        while matches!(date.weekday(), Weekday::Sat | Weekday::Sun) || self.holidays.contains(&date)
+        {
+            date = date.succ_opt().unwrap();
+        }
+        date
+    }
+
+    fn valid(&self) -> bool {
+        use chrono::Datelike;
+        source_ok(&self.source)
+            && self.holidays.iter().all(|d| d.year() == self.year)
+            && [
+                self.advance_nominal,
+                self.balance_nominal,
+                self.advance_due,
+                self.balance_due,
+            ]
+            .iter()
+            .all(|d| d.year() == self.year)
+            && self.advance_due < self.balance_due
+            && self.advance_due == self.effective(self.advance_nominal)
+            && self.balance_due == self.effective(self.balance_nominal)
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Bundle {
     pub schema_version: u8,
     pub id: String,
@@ -181,6 +222,8 @@ pub(crate) struct Bundle {
     pub rates: Vec<Rate>,
     pub rounding_source: String,
     pub installments_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<Vec<PaymentCalendar>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ravvedimento: Option<crate::ravvedimento::Schedule>,
 }
@@ -198,7 +241,7 @@ pub(crate) fn sort_and_check_rates(rates: &mut [Rate]) -> bool {
                 None => return false,
             };
             code_ok(&r.comune)
-                && (2020..=2100).contains(&r.year)
+                && (2020..=9998).contains(&r.year)
                 && source_ok(&r.source)
                 && (bounds.0..=bounds.1).contains(&r.per_100000)
                 && (r.usage.is_some() != r.scenario.is_some())
@@ -216,6 +259,29 @@ impl Bundle {
             return Err(invalid("ravvedimento"));
         }
         self.years.sort_unstable();
+        if let Some(calendar) = &mut self.calendar {
+            calendar.sort_by_key(|c| c.year);
+            if !calendar
+                .iter()
+                .map(|c| c.year)
+                .eq(self.years.iter().copied())
+                || !calendar.iter().all(PaymentCalendar::valid)
+                || self.ravvedimento.as_ref().is_some_and(|schedule| {
+                    schedule.sanction_through.is_none()
+                        || schedule.years.iter().any(|year| {
+                            calendar
+                                .iter()
+                                .find(|c| c.year == year.year)
+                                .is_none_or(|c| {
+                                    c.advance_due != year.advance_due
+                                        || c.balance_due != year.balance_due
+                                })
+                        })
+                })
+            {
+                return Err(invalid("calendar"));
+            }
+        }
         self.bases.sort_by(|a, b| a.id.cmp(&b.id));
         self.benefits.sort_by(|a, b| a.id.cmp(&b.id));
         let mut selectors = BTreeSet::new();
@@ -257,7 +323,7 @@ impl Bundle {
             || !source_ok(&self.rounding_source)
             || !source_ok(&self.installments_source)
             || self.years.is_empty()
-            || self.years.iter().any(|y| !(2020..=2100).contains(y))
+            || self.years.iter().any(|y| !(2020..=9998).contains(y))
             || self.years.windows(2).any(|p| p[0] == p[1])
             || self.bases.is_empty()
             || !bases_valid
@@ -267,6 +333,14 @@ impl Bundle {
             return Err(invalid("bundle"));
         }
         Ok(())
+    }
+
+    pub fn due_dates(&self, year: i32) -> (NaiveDate, NaiveDate) {
+        self.calendar
+            .as_ref()
+            .and_then(|dates| dates.iter().find(|c| c.year == year))
+            .map(|dates| (dates.advance_due, dates.balance_due))
+            .unwrap_or_else(|| (super::day(year, 6, 16), super::day(year, 12, 16)))
     }
 
     pub fn base(&self, a: &Asset) -> Option<&BaseRule> {

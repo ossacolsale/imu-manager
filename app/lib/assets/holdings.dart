@@ -118,7 +118,7 @@ class _HoldingsState extends State<Holdings> {
   late Future<List<Json>> index = widget.archive.propertyIndex();
   String query = '';
   bool archived = false;
-  final int year = DateTime.now().year >= 2026 ? 2026 : 2025;
+  int get year => widget.archive.rules.defaultYear(DateTime.now());
 
   @override
   Widget build(BuildContext context) => PageBody(
@@ -716,7 +716,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
       ? Future.value([])
       : widget.archive.titles(widget.asset!['id'] as String);
   int get referenceYear =>
-      widget.taxYear ?? (DateTime.now().year >= 2026 ? 2026 : 2025);
+      widget.taxYear ?? widget.archive.rules.defaultYear(DateTime.now());
 
   List<Json> get entries {
     if (editIndex case final int index) {

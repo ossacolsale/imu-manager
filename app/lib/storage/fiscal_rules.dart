@@ -1,0 +1,229 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart';
+import 'package:path/path.dart' as p;
+
+import '../civil_date.dart';
+import '../imu/mef_policy.dart';
+import '../native/engine.dart';
+
+const _project = 'ossacolsale/imu-manager';
+const _publicKey = 'd5ABwiEQJQOdypQGUYUksP0r+gOB+V7Ij1UC+0YaCsQ=';
+final officialRulesUrl = Uri.https(
+  'raw.githubusercontent.com',
+  '/$_project/refs/heads/fiscal-rules/latest.json',
+);
+
+class FiscalRules {
+  FiscalRules({
+    required this.bundle,
+    required this.mef,
+    this.version = 0,
+    this.integrity,
+  });
+
+  final Json bundle;
+  final Map<int, MefPolicy> mef;
+  final int version;
+  final String? integrity;
+  List<int> get years =>
+      (bundle['years'] as List).cast<int>().toList()
+        ..sort((a, b) => b.compareTo(a));
+  List<int> get rateYears => {
+    for (final y in years) ...[y, y - 1],
+  }.toList()..sort((a, b) => b.compareTo(a));
+  bool supportsYear(int year) => years.contains(year);
+
+  int defaultYear(DateTime now) =>
+      years.firstWhere((year) => year <= now.year, orElse: () => years.last);
+
+  String defaultPhase(DateTime now, {int? year}) {
+    final selected = year ?? defaultYear(now);
+    final today = now.toIso8601String().substring(0, 10);
+    return today.compareTo(deadline(selected, 'acconto')) <= 0
+        ? 'acconto'
+        : 'saldo';
+  }
+
+  String deadline(int year, String phase) {
+    final schedule = (bundle['calendar'] as List?)?.cast<Json>();
+    final matching = schedule
+        ?.where((item) => item['year'] == year)
+        .firstOrNull;
+    return matching?[phase == 'acconto' ? 'advance_due' : 'balance_due']
+            as String? ??
+        legacyDeadline(year, phase);
+  }
+
+  static String legacyDeadline(int year, String phase) =>
+      '$year-${phase == 'acconto' ? '06-16' : '12-16'}';
+
+  static String calculationDeadline(Json result) {
+    final phase = result['operation'] as String;
+    return result[phase == 'acconto' ? 'advance_due' : 'balance_due']
+            as String? ??
+        legacyDeadline(result['year'] as int, phase);
+  }
+}
+
+class FiscalRuleStore {
+  FiscalRuleStore(Directory root)
+    : directory = Directory(p.join(root.path, 'fiscal-rules'));
+
+  final Directory directory;
+  static const maxBytes = 10 * 1024 * 1024;
+  static bool fileName(String name) =>
+      RegExp(r'^[1-9][0-9]{0,8}\.json$').hasMatch(name);
+
+  Future<FiscalRules> verify(Uint8List bytes) async {
+    if (bytes.length > maxBytes)
+      throw StateError('Pacchetto fiscale troppo grande.');
+    try {
+      final envelope = jsonDecode(utf8.decode(bytes)) as Json;
+      final payload = base64Decode(envelope['payload'] as String);
+      final digest = sha256.convert(payload).toString();
+      if (digest != envelope['sha256']) {
+        throw StateError('Il checksum del pacchetto fiscale non corrisponde.');
+      }
+      final signature = Signature(
+        base64Decode(envelope['signature'] as String),
+        publicKey: SimplePublicKey(
+          base64Decode(_publicKey),
+          type: KeyPairType.ed25519,
+        ),
+      );
+      if (!await Ed25519().verify(payload, signature: signature)) {
+        throw StateError(
+          'La firma del pacchetto fiscale non appartiene al progetto.',
+        );
+      }
+      final document = jsonDecode(utf8.decode(payload)) as Json;
+      final version = document['version'] as int;
+      if (document['project'] != _project ||
+          document['format'] != 1 ||
+          document['protocol'] != 1 ||
+          version < 1 ||
+          version > 999999999) {
+        throw StateError('Versione del pacchetto fiscale incompatibile.');
+      }
+      final bundle = document['rules'] as Json;
+      if (bundle['calendar'] is! List) {
+        throw StateError(
+          'Il pacchetto deve dichiarare il calendario delle rate.',
+        );
+      }
+      final validated = await engine('validate_bundle', bundle);
+      if (validated['status'] != 'ok') {
+        throw StateError('Regole fiscali incompatibili o non valide.');
+      }
+      if (bundle['ravvedimento'] case final Json schedule) {
+        final cutoff = schedule['sanction_through'];
+        if (cutoff is! String || parseDate(cutoff) != cutoff) {
+          throw StateError('Manca una data di vigenza per le sanzioni.');
+        }
+      }
+      final years = (bundle['years'] as List).cast<int>();
+      final mef = MefPolicy.parse(document['mef'] as Json, years);
+      return FiscalRules(
+        bundle: bundle,
+        mef: mef,
+        version: version,
+        integrity: digest,
+      );
+    } on FormatException {
+      throw StateError('Formato del pacchetto fiscale non valido.');
+    } on TypeError {
+      throw StateError('Contenuto del pacchetto fiscale non valido.');
+    } on ArgumentError {
+      throw StateError('Firma o contenuto del pacchetto fiscale non valido.');
+    }
+  }
+
+  Future<List<File>> files() async {
+    if (!await directory.exists()) return [];
+    final found = await directory
+        .list(followLinks: false)
+        .where((entry) => entry is File && fileName(p.basename(entry.path)))
+        .cast<File>()
+        .toList();
+    int version(File f) => int.parse(p.basenameWithoutExtension(f.path));
+    return found..sort((a, b) => version(b).compareTo(version(a)));
+  }
+
+  Future<FiscalRules?> latest() async {
+    final latest = (await files()).firstOrNull;
+    if (latest == null) return null;
+    if (await latest.length() > maxBytes)
+      throw StateError('Pacchetto fiscale troppo grande.');
+    final pack = await verify(await latest.readAsBytes());
+    if (p.basename(latest.path) != '${pack.version}.json') {
+      throw StateError(
+        'Versione del pacchetto fiscale incoerente con l’archivio.',
+      );
+    }
+    return pack;
+  }
+
+  Future<FiscalRules> install(Uint8List bytes, FiscalRules active) async {
+    final pack = await verify(bytes);
+    if (!pack.years.toSet().containsAll(active.years)) {
+      throw StateError(
+        'Il pacchetto deve conservare le annualità già supportate.',
+      );
+    }
+    await directory.create(recursive: true);
+    final lock = await File(
+      p.join(directory.path, '.lock'),
+    ).open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      final current = await latest();
+      if (pack.version <= (current?.version ?? active.version)) {
+        throw StateError('Questo aggiornamento è già installato o superato.');
+      }
+      if (current != null && !pack.years.toSet().containsAll(current.years)) {
+        throw StateError('L’aggiornamento non conserva le annualità attive.');
+      }
+      final staging = await directory.createTemp('.staging-');
+      try {
+        final file = await File(
+          p.join(staging.path, 'pack.json'),
+        ).writeAsBytes(bytes, flush: true);
+        await file.rename(p.join(directory.path, '${pack.version}.json'));
+      } finally {
+        await staging.delete(recursive: true);
+      }
+      return pack;
+    } finally {
+      await lock.close();
+    }
+  }
+
+  Future<Uint8List?> download() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final request = await client.getUrl(officialRulesUrl);
+      request.followRedirects = false;
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      if (response.statusCode == HttpStatus.notFound) return null;
+      if (response.statusCode != HttpStatus.ok) {
+        throw StateError('GitHub non ha restituito un pacchetto fiscale.');
+      }
+      final content = BytesBuilder(copy: false);
+      await for (final part in response.timeout(const Duration(seconds: 15))) {
+        if (content.length + part.length > maxBytes) {
+          throw StateError('Pacchetto fiscale troppo grande.');
+        }
+        content.add(part);
+      }
+      return content.takeBytes();
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

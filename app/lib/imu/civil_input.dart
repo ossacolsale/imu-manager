@@ -21,7 +21,7 @@ Future<String?> askDate(
     label,
     iso,
     first ?? DateTime(1900),
-    last ?? DateTime(2100),
+    last ?? DateTime(9999, 12, 31),
   ),
 );
 

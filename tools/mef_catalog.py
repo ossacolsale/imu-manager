@@ -1,8 +1,8 @@
 """Proietta i CSV territoriali ufficiali MEF. Le aliquote provengono dai prospetti verificati."""
+import argparse
 import csv
 import json
 import re
-import sys
 import zipfile
 from pathlib import Path
 
@@ -23,13 +23,19 @@ def rows(path):
     return csv.DictReader(text.splitlines(), delimiter=";")
 
 
-if len(sys.argv) < 3:
-    raise SystemExit("Uso: mef_catalog.py ANPR.csv MEF.csv [MEF.csv ...]")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("anpr", type=Path)
+parser.add_argument("mef", nargs="+", type=Path)
+parser.add_argument("--rules", type=Path, default=Path(__file__).resolve().parents[1] / "app/assets/rules.json")
+args = parser.parse_args()
+years = json.loads(args.rules.read_text(encoding="utf-8"))["years"]
+earliest = f"{min(years)}-01-01"
+following = f"{max(years) + 1}-01-01"
 
-with Path(sys.argv[1]).open(encoding="utf-8-sig", newline="") as source:
+with args.anpr.open(encoding="utf-8-sig", newline="") as source:
     anpr = list(csv.DictReader(source))
 ambiguous = set()
-for path in sys.argv[2:]:
+for path in args.mef:
     for row in rows(path):
         if row.get("COMUNE FUSO CON ALIQUOTE DIFFERENZIATE", "").strip() == "SI":
             ambiguous.add(row["CODICE_CATASTALE"].strip())
@@ -38,7 +44,7 @@ catalog = set()
 for row in anpr:
     code = row["CODCATASTALE"].strip()
     start, end = row["DATAISTITUZIONE"], row["DATACESSAZIONE"]
-    if not re.fullmatch(r"[A-Z]\d{3}", code) or end < "2025-01-01" or start >= "2027-01-01":
+    if not re.fullmatch(r"[A-Z]\d{3}", code) or end < earliest or start >= following:
         continue
     province, region = row["SIGLAPROVINCIA"], row["IDREGIONE"]
     regime = {"BZ": "imi", "TN": "imis"}.get(province, "imu")

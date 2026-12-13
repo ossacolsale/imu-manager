@@ -8,6 +8,7 @@ import '../imu/civil_input.dart';
 import '../native/engine.dart';
 import '../people/iban.dart';
 import '../storage/db.dart' show civil;
+import '../storage/fiscal_rules.dart';
 import 'f24.dart';
 import 'file_names.dart';
 
@@ -26,10 +27,7 @@ Future<Uint8List> telematicF24(
       );
     }
   } else {
-    final phase = result['operation'];
-    final deadline = civil(
-      DateTime(result['year'] as int, phase == 'acconto' ? 6 : 12, 16),
-    );
+    final deadline = FiscalRules.calculationDeadline(result);
     if (asOf.compareTo(result['as_of'] as String) < 0 ||
         asOf.compareTo(deadline) > 0) {
       throw StateError(
@@ -69,7 +67,7 @@ Future<void> saveTelematicF24(
       (result['year'] ?? (result['rows'] as List).first['year']) as int;
   final deadline = operation == 'ravvedimento'
       ? date
-      : DateTime(year, operation == 'acconto' ? 6 : 12, 16);
+      : DateTime.parse(FiscalRules.calculationDeadline(result));
   var paymentDate = deadline;
   String? iban;
   var proceeding = false;

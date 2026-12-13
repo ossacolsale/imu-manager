@@ -202,7 +202,7 @@ class _HoldingChangeState extends State<HoldingChange> {
     final p = period!;
     final from = DateTime.parse(offsetCivil(p['valid_from'] as String, 1));
     final until = p['valid_to'] == null
-        ? DateTime(2100)
+        ? DateTime(9999, 12, 31)
         : DateTime.parse(offsetCivil(p['valid_to'] as String, -1));
     if (until.isBefore(from)) return;
     final selected = await askDate(

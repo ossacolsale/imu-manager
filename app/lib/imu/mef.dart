@@ -7,12 +7,11 @@ import 'package:path/path.dart' as p;
 
 import '../native/engine.dart';
 import 'mef_parser.dart';
+import 'mef_policy.dart';
 
 const _host = 'www1.finanze.gov.it';
 const _path =
     '/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu';
-const _instructions =
-    'https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale';
 const mefParserVersion = 3;
 
 Uri mefIndex(int year, String code) =>
@@ -33,28 +32,39 @@ const mefMessages = {
   'conflict': 'Il dato inserito e il prospetto ufficiale sono discordanti.',
 };
 
-const _baseRates = {
-  'main_home': 500,
-  'rural': 100,
-  'productive_d': 860,
-  'farmland': 760,
-  'building_land': 860,
-  'ordinary': 860,
-  'free_rent': 860,
-  'agreed_rent': 860,
-  'loan': 860,
-};
-
 class MefRates {
-  MefRates(Directory root, {Directory? legacy})
-    : directory = Directory(p.join(root.path, 'mef-v1')),
-      legacyDirectory = legacy == null
-          ? null
-          : Directory(p.join(legacy.path, 'mef-v1'));
+  MefRates(
+    Directory root, {
+    Directory? legacy,
+    required this.policy,
+    required this.bundledPolicy,
+  }) : directory = Directory(p.join(root.path, 'mef-v1')),
+       legacyDirectory = legacy == null
+           ? null
+           : Directory(p.join(legacy.path, 'mef-v1'));
   final Directory directory;
   final Directory? legacyDirectory;
+  final Map<int, MefPolicy> policy;
+  final Map<int, MefPolicy> bundledPolicy;
   static bool cacheName(String filename) =>
-      RegExp(r'^202[56]-[A-Z][0-9]{3}\.json$').hasMatch(filename);
+      RegExp(r'^\d{4}-[A-Z][0-9]{3}\.json$').hasMatch(filename);
+
+  String? _policyDigest(int year) {
+    final current = policy[year];
+    if (current == null) return null;
+    final carry = current.carryFrom;
+    return carry == null
+        ? current.digest
+        : '${current.digest}:${_policyDigest(carry)}';
+  }
+
+  bool _isBundledPolicy(int year) {
+    final actual = policy[year];
+    final original = bundledPolicy[year];
+    if (actual == null || actual.digest != original?.digest) return false;
+    final carry = actual.carryFrom;
+    return carry == null || _isBundledPolicy(carry);
+  }
 
   Stream<File> files() async* {
     final names = <String>{};
@@ -74,8 +84,7 @@ class MefRates {
       File(p.join(directory.path, '$year-$code.json'));
 
   bool _valid(int year, String code) =>
-      (year == 2025 || year == 2026) &&
-      RegExp(r'^[A-Z][0-9]{3}$').hasMatch(code);
+      policy.containsKey(year) && RegExp(r'^[A-Z][0-9]{3}$').hasMatch(code);
 
   Future<Json?> cached(int year, String code) =>
       _cached(year, code, migrate: true);
@@ -91,6 +100,10 @@ class MefRates {
       if (decoded is! Json ||
           decoded['year'] != year ||
           decoded['comune'] != code) {
+        return null;
+      }
+      if (decoded['policy_digest'] != _policyDigest(year) &&
+          !(decoded['policy_digest'] == null && _isBundledPolicy(year))) {
         return null;
       }
       if (decoded['document'] case final String original) {
@@ -114,7 +127,7 @@ class MefRates {
       if (migrate && decoded['parser_version'] != mefParserVersion) {
         final edition = decoded['effective_year'] as int? ?? year;
         if (edition != year && decoded['status'] == 'carried') {
-          final prior = edition == year - 1
+          final prior = edition == policy[year]?.carryFrom
               ? await cached(edition, code)
               : null;
           if (prior?['parser_version'] == mefParserVersion &&
@@ -131,7 +144,7 @@ class MefRates {
         if (indexedName != null && original is String) {
           final rows = _indexRows(html!, regulatory: false);
           if (rows.length == 1 &&
-              _effectiveProspect(rows.single, year, html, code)) {
+              _effectiveProspect(rows.single, policy[year]!, html, code)) {
             final parsed = await _interpret(original, year, indexedName);
             if (parsed != null)
               return await _save(year, code, {
@@ -160,6 +173,7 @@ class MefRates {
     bool refresh = false,
   }) async {
     if (!_valid(year, code)) return {'status': 'interpretation'};
+    final rules = policy[year]!;
     final local = await cached(year, code);
     final index = mefIndex(year, code);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
@@ -231,7 +245,7 @@ class MefRates {
             'parser_version': mefParserVersion,
           });
         }
-        if (_effectiveProspect(fields, year, html, code)) {
+        if (_effectiveProspect(fields, rules, html, code)) {
           final normalized = await pdfText(pdf);
           final parsed = normalized == null
               ? null
@@ -248,22 +262,25 @@ class MefRates {
       } else {
         metadata['index_status'] = 'absent';
       }
-      if (today.isBefore(DateTime(year, 10, 29))) {
+      final todayCivil = DateTime(today.year, today.month, today.day);
+      if (!todayCivil.isAfter(rules.publishBy)) {
         return {...metadata, 'status': 'publication_open'};
       }
-      final instructions =
-          '$_instructions/Indicazioni-versamento-seconda-rata-IMU-$year.pdf';
-      if (year == 2025) {
+      if (rules.baseRates case final Json rates) {
         return await _withRegulation(client, year, code, {
           ...metadata,
           'town': town,
           'parser_version': mefParserVersion,
           'status': 'statutory',
-          'source': instructions,
-          'rates': _baseRates,
+          'source': rules.fallbackSource,
+          'rates': rates,
         });
       }
-      final prior = await acquire(2025, code, today, refresh: refresh);
+      final previousYear = rules.carryFrom;
+      if (previousYear == null) {
+        return {...metadata, 'status': 'not_published'};
+      }
+      final prior = await acquire(previousYear, code, today, refresh: refresh);
       if (prior['rates'] == null) {
         return {
           ...metadata,
@@ -277,8 +294,8 @@ class MefRates {
         'parser_version': mefParserVersion,
         'status': 'carried',
         'source': prior['source'],
-        'effective_source': instructions,
-        'effective_year': 2025,
+        'effective_source': rules.fallbackSource,
+        'effective_year': previousYear,
         'effective_sha256': prior['sha256'],
         'effective_publication': prior['published'],
         ..._rateData(prior),
@@ -387,7 +404,7 @@ class MefRates {
             _date(entry[2]) == null ||
             _notes(entry).isNotEmpty)
           return {'status': 'interpretation', 'checked': checked};
-        if (!_date(entry[2])!.isAfter(DateTime(year, 10, 28)))
+        if (!_date(entry[2])!.isAfter(policy[year]!.publishBy))
           effective.add(entry);
       }
       if (effective.isEmpty) continue;
@@ -498,6 +515,7 @@ class MefRates {
       if (revisions.isNotEmpty)
         payload = {...payload, 'retained_evidence': revisions};
     }
+    payload = {...payload, 'policy_digest': _policyDigest(year)};
     await directory.create(recursive: true);
     final staging = await directory.createTemp('acquisition-');
     try {
@@ -664,7 +682,7 @@ String _notes(List<String> fields) => fields[4]
 
 bool _effectiveProspect(
   List<String> fields,
-  int year,
+  MefPolicy policy,
   String html,
   String code,
 ) {
@@ -672,14 +690,13 @@ bool _effectiveProspect(
   final published = _date(fields[2]);
   if (approved == null || published == null || _notes(fields).isNotEmpty)
     return false;
-  final deferred = RegExp(
-    '<td class="blue">$code</td>\\s*<td class="blue">(?:CZ|CS|KR|RC|VV|CA|NU|OR|SS|SU|CI|OG|OT|VS|AG|CL|CT|EN|ME|PA|RG|SR|TP)</td>',
-    caseSensitive: false,
-  ).hasMatch(html);
-  final limit = year == 2025
-      ? DateTime(2025, 9, 15)
-      : deferred
-      ? DateTime(2026, 3, 31)
-      : DateTime(2026, 2, 28);
-  return !approved.isAfter(limit) && !published.isAfter(DateTime(year, 10, 28));
+  final provinces = policy.deferredProvinces.join('|');
+  final deferred =
+      provinces.isNotEmpty &&
+      RegExp(
+        '<td class="blue">$code</td>\\s*<td class="blue">(?:$provinces)</td>',
+        caseSensitive: false,
+      ).hasMatch(html);
+  final limit = deferred ? policy.deferredApproveBy! : policy.approveBy;
+  return !approved.isAfter(limit) && !published.isAfter(policy.publishBy);
 }

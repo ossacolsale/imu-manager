@@ -371,3 +371,44 @@ fn saldo_con_acconto_assunto_o_effettivo() {
     assert!(unknown["ordinary_balance_total_cents"].is_null());
     assert_eq!(unknown["payment_candidate"], false);
 }
+
+#[test]
+fn calendario_verificato_rinvia_festivi_e_fine_settimana() {
+    let mut input = request();
+    let bundle = &mut input["payload"]["bundle"];
+    bundle["ravvedimento"] = Value::Null;
+    bundle["calendar"] = json!([
+        {"year":2025,
+         "advance_nominal":"2025-06-16","advance_due":"2025-06-16",
+         "balance_nominal":"2025-12-16","balance_due":"2025-12-16",
+         "holidays":[],"source":"Calendario sintetico per test"},
+        {"year":2026,
+         "advance_nominal":"2026-06-16","advance_due":"2026-06-17",
+         "balance_nominal":"2026-12-19","balance_due":"2026-12-22",
+         "holidays":["2026-06-16","2026-12-21"],"source":"Calendario sintetico per test"}
+    ]);
+    input["payload"]["as_of"] = json!("2026-12-22");
+    input["payload"]["payments"][0]["phase"] = json!("annual");
+    input["payload"]["payments"][0]["date"] = json!("2026-06-17");
+    let result = run(&input);
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(result["advance_due"], "2026-06-17");
+    assert_eq!(result["balance_due"], "2026-12-22");
+    assert_eq!(result["payment_candidate"], true);
+    assert_eq!(result["remaining_cents"], 47900);
+
+    input["payload"]["as_of"] = json!("2026-12-23");
+    assert_eq!(run(&input)["payment_candidate"], false);
+    input["payload"]["bundle"]["calendar"][1]["balance_due"] = json!("2026-12-21");
+    assert_eq!(run(&input)["diagnostic"]["field"], "calendar");
+}
+
+#[test]
+fn cambio_anno_senza_regole_verificate() {
+    let mut input = request();
+    input["payload"]["as_of"] = json!("2026-12-31");
+    assert_eq!(run(&input)["status"], "ok");
+    input["payload"]["year"] = json!(2027);
+    input["payload"]["as_of"] = json!("2027-01-01");
+    assert_eq!(run(&input)["diagnostic"]["code"], "unsupported_year");
+}

@@ -11,6 +11,8 @@ import 'package:uuid/uuid.dart';
 
 import '../native/engine.dart';
 import '../imu/mef.dart';
+import '../imu/mef_policy.dart';
+import 'fiscal_rules.dart';
 import '../imu/mef_parser.dart';
 import '../assets/shares.dart';
 import '../people/identity.dart';
@@ -188,13 +190,41 @@ class BankAccountExists extends StateError {
 }
 
 class Archive {
-  Archive._(this.root, this.location, this._private, this._public, this.bundle);
+  Archive._(
+    this.root,
+    this.location,
+    this._private,
+    this._public,
+    this._rules,
+    this.bundledMef,
+  );
+
   final Directory root;
-  late final mef = MefRates(location, legacy: root);
+  late final fiscalStore = FiscalRuleStore(location);
+  late MefRates _mef = _openMef();
+  MefRates get mef => _mef;
+  MefRates _openMef() => MefRates(
+    location,
+    legacy: root,
+    policy: _rules.mef,
+    bundledPolicy: bundledMef,
+  );
+  final Map<int, MefPolicy> bundledMef;
+  FiscalRules _rules;
+  FiscalRules get rules => _rules;
+  Json get bundle => _rules.bundle;
+
+  Future<void> installFiscalRules(Uint8List bytes) async {
+    final updated = await fiscalStore.install(bytes, _rules);
+    if (updated.version > _rules.version) {
+      _rules = updated;
+      _mef = _openMef();
+    }
+  }
+
   final Directory location;
   final _Db _private;
   final _Db _public;
-  final Json bundle;
 
   static Future<Archive> open(
     Directory root, {
@@ -281,12 +311,20 @@ class Archive {
         throw StateError('Catalogo incompatibile con questa versione.');
       }
       await private.rows('SELECT id FROM persona LIMIT 1');
+      final bundled = jsonDecode(bundleText) as Json;
+      final bundledMef = MefPolicy.parse(
+        jsonDecode(await rootBundle.loadString('assets/mef_policy.json'))
+            as Json,
+        (bundled['years'] as List).cast<int>(),
+      );
+      final updated = await FiscalRuleStore(location).latest();
       return Archive._(
         root,
         location,
         private,
         public,
-        jsonDecode(bundleText) as Json,
+        updated ?? FiscalRules(bundle: bundled, mef: bundledMef),
+        bundledMef,
       );
     } catch (_) {
       await public.close();
@@ -603,7 +641,7 @@ class Archive {
       ))
         t['code']: t['name'],
     };
-    final year = DateTime.now().year >= 2026 ? 2026 : 2025;
+    final year = rules.defaultYear(DateTime.now());
     final start = '$year-01-01';
     final finish = '${year + 1}-01-01';
     final status = <String, String>{};
@@ -1271,6 +1309,9 @@ class Archive {
     bool? deferAdvance,
     required String source,
   }) => _private.transaction(() async {
+    if (!rules.rateYears.contains(year)) {
+      throw StateError('L’anno dell’aliquota è fuori copertura.');
+    }
     await _private.customStatement(
       '''
       INSERT INTO aliquota_locale
@@ -1318,7 +1359,17 @@ class Archive {
   });
 
   Future<Json?> municipalityMinimum(int year, String comune) async {
+    final catalog = bundle;
     final acquired = await mef.cached(year, comune);
+    return _municipalityMinimum(year, comune, catalog, acquired);
+  }
+
+  Future<Json?> _municipalityMinimum(
+    int year,
+    String comune,
+    Json catalog,
+    Json? acquired,
+  ) async {
     if (acquired?['regulation'] case final Json regulation
         when regulation['minimum_cents'] is int &&
             regulation['verified_for_year'] == year)
@@ -1328,7 +1379,7 @@ class Archive {
       [year, comune],
     );
     if (entries.length == 1) return entries.single;
-    final official = (bundle['rates'] as List)
+    final official = (catalog['rates'] as List)
         .cast<Json>()
         .where((r) => r['year'] == year && r['comune'] == comune)
         .toList();
@@ -1376,6 +1427,8 @@ class Archive {
     bool paymentsConfirmed = false,
     String? advanceMode,
   }) => _private.transaction(() async {
+    final catalog = bundle;
+    final ratesSource = mef;
     final start = '$year-01-01';
     final end = operation == 'acconto' ? '$year-07-01' : '${year + 1}-01-01';
     final titles = await _private.rows(
@@ -1537,15 +1590,15 @@ class Archive {
     final imported = <Json>[];
     for (final code in communes.cast<String>()) {
       for (final y in [year, year - 1]) {
-        final data = await mef.cached(y, code);
+        final data = await ratesSource.cached(y, code);
         final rates = data?['rates'] as Json?;
         if (rates == null ||
             data?['parser_version'] != mefParserVersion ||
-            (bundle['rates'] as List).any(
+            (catalog['rates'] as List).any(
               (r) => r['comune'] == code && r['year'] == y,
             ))
           continue;
-        final minimum = await municipalityMinimum(y, code);
+        final minimum = await _municipalityMinimum(y, code, catalog, data);
         if (minimum == null) continue;
         // A broad default must never cover a category with unresolved conditions.
         final categories = assets
@@ -1589,9 +1642,9 @@ class Archive {
     }
     return {
       'bundle': {
-        ...bundle,
+        ...catalog,
         'rates': [
-          ...(bundle['rates'] as List)
+          ...(catalog['rates'] as List)
               .cast<Json>()
               .where(
                 (r) =>
@@ -1785,13 +1838,13 @@ class Archive {
       final principal = settlement['principal_cents'] as int;
       final penalty = settlement['penalty_cents'] as int;
       final interest = settlement['interest_cents'] as int;
-      final due = DateTime(year, phase == 'acconto' ? 6 : 12, 16);
+      final due = rules.deadline(year, phase);
       final total = principal + penalty + interest;
       if (settlement['date'] != civil(date) ||
           settlement['payment_total_cents'] != cents ||
           receipt.trim().isEmpty ||
           !['acconto', 'saldo'].contains(phase) ||
-          civil(date).compareTo(civil(due)) <= 0 ||
+          civil(date).compareTo(due) <= 0 ||
           principal <= 0 ||
           penalty < 0 ||
           interest < 0 ||
@@ -1804,7 +1857,7 @@ class Archive {
     }
     if (cents <= 0 ||
         date.isAfter(DateTime.now()) ||
-        ![2025, 2026].contains(year) ||
+        !rules.years.contains(year) ||
         !['annual', 'acconto', 'saldo'].contains(phase) ||
         !imuTributes.containsKey(tributo) ||
         await _regime(comune, '$year-01-01', '${year + 1}-01-01') != 'imu') {
@@ -1887,7 +1940,8 @@ class Archive {
     for (final row in rows) {
       final date = row['date'] as String;
       if (date.compareTo(input['date'] as String) > 0) continue;
-      if (row['phase'] == 'annual' && date.compareTo('$year-06-16') > 0) {
+      if (row['phase'] == 'annual' &&
+          date.compareTo(rules.deadline(year, 'acconto')) > 0) {
         return {
           'status': 'blocked',
           'diagnostic': {'code': 'unallocated_late'},
@@ -2017,10 +2071,14 @@ class Archive {
       await for (final entry in mef.files()) {
         sources['mef-v1/${p.basename(entry.path)}'] = await entry.readAsBytes();
       }
+      for (final entry in await fiscalStore.files()) {
+        sources['fiscal-rules/${p.basename(entry.path)}'] = await entry
+            .readAsBytes();
+      }
       return Uint8List.fromList(
         utf8.encode(
           jsonEncode({
-            'format': 2,
+            'format': 3,
             'files': sources.map(
               (key, bytes) => MapEntry(key, {
                 'sha256': checksum(bytes),
@@ -2039,7 +2097,7 @@ class Archive {
     if (bytes.length > 100 * 1024 * 1024)
       throw StateError('Backup troppo grande.');
     final backup = jsonDecode(utf8.decode(bytes)) as Json;
-    if (![1, 2].contains(backup['format']))
+    if (![1, 2, 3].contains(backup['format']))
       throw StateError('Versione del backup non supportata.');
     final name = newId();
     final staging = await Directory(p.join(root.path, name)).create();
@@ -2055,36 +2113,82 @@ class Archive {
         ).writeAsBytes(data, flush: true);
         _validateDb(target, privateDb: file == 'private.sqlite');
       }
-      if (backup['format'] == 2) {
+      final restoredStore = FiscalRuleStore(staging);
+      for (final installedPack in await fiscalStore.files()) {
+        await restoredStore.directory.create();
+        await installedPack.copy(
+          p.join(restoredStore.directory.path, p.basename(installedPack.path)),
+        );
+      }
+      if (backup['format'] != 1) {
         final cache = Directory(p.join(staging.path, 'mef-v1'));
         final files = backup['files'] as Json;
         for (final entry in files.entries) {
           if (['public.sqlite', 'private.sqlite'].contains(entry.key)) continue;
           final path = entry.key.split('/');
-          if (path.length != 2 ||
-              path.first != 'mef-v1' ||
-              !MefRates.cacheName(path.last)) {
+          final isMef =
+              path.length == 2 &&
+              path.first == 'mef-v1' &&
+              MefRates.cacheName(path.last);
+          final isRules =
+              backup['format'] == 3 &&
+              path.length == 2 &&
+              path.first == 'fiscal-rules' &&
+              FiscalRuleStore.fileName(path.last);
+          if (!isMef && !isRules) {
             throw StateError(
               'Il backup contiene un percorso non riconosciuto.',
             );
           }
           final item = entry.value as Json;
           final data = base64Decode(item['base64'] as String);
-          if (checksum(data) != item['sha256'])
-            throw StateError('Cache MEF del backup danneggiata.');
-          final document = jsonDecode(utf8.decode(data)) as Json;
-          if ('${document['year']}-${document['comune']}.json' != path.last) {
-            throw StateError(
-              'La cache MEF non corrisponde al Comune e all’anno dichiarati.',
-            );
+          if (checksum(data) != item['sha256']) {
+            throw StateError('Il backup contiene dati danneggiati.');
           }
-          await cache.create();
-          await File(
-            p.join(cache.path, path.last),
-          ).writeAsBytes(data, flush: true);
+          if (isRules) {
+            final pack = await restoredStore.verify(data);
+            if ('${pack.version}.json' != path.last) {
+              throw StateError(
+                'Il pacchetto fiscale del backup ha una versione incoerente.',
+              );
+            }
+            await restoredStore.directory.create();
+            final target = File(
+              p.join(restoredStore.directory.path, path.last),
+            );
+            if (await target.exists()) {
+              final original = await restoredStore.verify(
+                await target.readAsBytes(),
+              );
+              if (pack.integrity != original.integrity) {
+                throw StateError(
+                  'Due pacchetti fiscali dichiarano la stessa versione.',
+                );
+              }
+            } else {
+              await target.writeAsBytes(data, flush: true);
+            }
+          } else {
+            final document = jsonDecode(utf8.decode(data)) as Json;
+            if ('${document['year']}-${document['comune']}.json' != path.last) {
+              throw StateError(
+                'La cache MEF non corrisponde al Comune e all’anno dichiarati.',
+              );
+            }
+            await cache.create();
+            await File(
+              p.join(cache.path, path.last),
+            ).writeAsBytes(data, flush: true);
+          }
         }
       }
-      // Gli snapshot conservano i pacchetti storici. Attiva il catalogo fidato già installato.
+      final latest = await restoredStore.latest();
+      if (latest != null && !latest.years.toSet().containsAll(rules.years)) {
+        throw StateError(
+          'Il backup deve conservare le annualità già supportate.',
+        );
+      }
+      // Il catalogo è ricostruibile dagli asset distribuiti.
       await File(
         p.join(location.path, 'public.sqlite'),
       ).copy(p.join(staging.path, 'public.sqlite'));

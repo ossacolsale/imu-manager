@@ -79,7 +79,10 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
       rows.any(
         (r) =>
             amount(r) <= 0 ||
-            ![2025, 2026].contains(r['year']) ||
+            r['year'] is! int ||
+            (r['year'] as int) < 2020 ||
+            (r['year'] as int) > 9998 ||
+            (origin != null && r['year'] != result['year']) ||
             !RegExp(r'^[A-Z][0-9]{3}$').hasMatch(r['comune'] as String) ||
             !RegExp(r'^[0-9]{4}$').hasMatch(r['tributo'] as String) ||
             (r['count'] as int) < 1 ||

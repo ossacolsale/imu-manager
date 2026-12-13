@@ -50,10 +50,11 @@ class BatchF24 extends StatefulWidget {
 
 class _BatchF24State extends State<BatchF24> {
   final selected = <String, Json>{};
-  late int year = widget.year ?? defaultYear(DateTime.now());
+  late int year =
+      widget.year ?? widget.archive.rules.defaultYear(DateTime.now());
   late String phase = ['acconto', 'saldo'].contains(widget.phase)
       ? widget.phase!
-      : defaultPhase(DateTime.now());
+      : widget.archive.rules.defaultPhase(DateTime.now(), year: year);
   String format = 'zip';
   String? groupName;
   DateTime? deadline;
@@ -99,7 +100,7 @@ class _BatchF24State extends State<BatchF24> {
             initialValue: year,
             decoration: const InputDecoration(labelText: 'Anno'),
             items: [
-              for (final y in [2026, 2025])
+              for (final y in widget.archive.rules.years)
                 DropdownMenuItem(value: y, child: Text('$y')),
             ],
             onChanged: busy ? null : (value) => setState(() => year = value!),
@@ -264,9 +265,9 @@ class _BatchF24State extends State<BatchF24> {
           deadline ??
           (phase == 'ravvedimento'
               ? DateTime.now()
-              : DateTime(year, phase == 'acconto' ? 6 : 12, 16)),
-      firstDate: DateTime(2025),
-      lastDate: DateTime(2030, 12, 31),
+              : DateTime.parse(widget.archive.rules.deadline(year, phase))),
+      firstDate: DateTime(widget.archive.rules.years.last),
+      lastDate: DateTime(9999, 12, 31),
     );
     if (selected != null && mounted) setState(() => deadline = selected);
   }
@@ -280,7 +281,7 @@ class _BatchF24State extends State<BatchF24> {
       final scope = await widget.archive.people();
       final history = fresh ? <Json>[] : await widget.archive.history();
       final date = DateTime.now();
-      final due = DateTime(year, phase == 'acconto' ? 6 : 12, 16);
+      final due = DateTime.parse(widget.archive.rules.deadline(year, phase));
       if (phase != 'ravvedimento' && deadline != null && deadline != due) {
         throw StateError('Nessuna rata corrisponde alla scadenza selezionata.');
       }
@@ -361,7 +362,7 @@ class _BatchF24State extends State<BatchF24> {
                   ? advanceMode ??
                         recommendedAdvanceMode(
                           await widget.archive.paymentsFor(id, year),
-                          year,
+                          widget.archive.rules.deadline(year, 'acconto'),
                           civil(date),
                         )
                   : null,

@@ -812,7 +812,7 @@ fn calculate(mut req: Request) -> Result<Value> {
             .filter(|p| p.date <= req.as_of)
             .map(|p| (p.comune.as_str(), p.tributo.as_str())),
     );
-    let due_date = day(req.year, 6, 16);
+    let (due_date, saldo_date) = req.bundle.due_dates(req.year);
     let regular = req.advance_mode == Some(AdvanceMode::Regular);
     let advance_registered = req.payments.iter().any(|p| {
         p.date <= req.as_of
@@ -891,7 +891,6 @@ fn calculate(mut req: Request) -> Result<Value> {
             .filter(|p| p.date <= due_date || p.principal_confirmed)
             .map(|p| p.cents)
             .sum::<i64>();
-        let saldo_date = day(req.year, 12, 16);
         let unallocated = relevant.clone().any(|p| {
             p.date < day(req.year, 1, 1) || (p.phase == Operation::Annual && p.date > due_date)
         });
@@ -1040,13 +1039,16 @@ fn calculate(mut req: Request) -> Result<Value> {
             "year":req.year,"acconto":req.operation==Operation::Acconto,"saldo":req.operation==Operation::Saldo,
             "ravvedimento":false,"section":"EL","payment_line":candidate && payable>0}));
     }
-    Ok(
-        json!({"status":"ok","core":env!("CARGO_PKG_VERSION"),"input_digest":digest(&req),
+    let mut result = json!({"status":"ok","core":env!("CARGO_PKG_VERSION"),"input_digest":digest(&req),
         "bundle_digest":digest(&req.bundle),"year":req.year,"operation":req.operation,"as_of":req.as_of,
         "rows":rows,"trace":ledger.trace,"remaining_cents":total,"detail_version":1,
         "advance_mode":req.advance_mode,
         "ordinary_balance_total_cents":if req.operation==Operation::Saldo {ordinary_total} else {None},"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
         "rounding_source":req.bundle.rounding_source,"installments_source":req.bundle.installments_source,
-        "prior_rate_diagnostic":ledger.prior_issue,"threshold_diagnostic":threshold_issue}),
-    )
+        "prior_rate_diagnostic":ledger.prior_issue,"threshold_diagnostic":threshold_issue});
+    if req.bundle.calendar.is_some() {
+        result["advance_due"] = json!(due_date);
+        result["balance_due"] = json!(saldo_date);
+    }
+    Ok(result)
 }

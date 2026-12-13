@@ -33,6 +33,10 @@ const _messages = {
   'assessment': 'Verifica l’atto con l’ufficio tributi prima di procedere.',
   'review_ravvedimento':
       'Verifica le condizioni applicabili con l’ufficio tributi.',
+  'missing_sanction':
+      'Servono regole aggiornate per le sanzioni alla data di pagamento.',
+  'unsupported_year':
+      'Il pacchetto fiscale non copre il ravvedimento per questo anno.',
   'missing_interest':
       'Il pacchetto non contiene i tassi per tutta la durata del ritardo.',
   'unallocated_late':
@@ -57,8 +61,12 @@ class Ravvedimento extends StatefulWidget {
 class _RavvedimentoState extends State<Ravvedimento> {
   late final people = widget.archive.people();
   late String? person = widget.proposal['persona'] as String?;
-  late int year = widget.proposal['year'] as int? ?? 2026;
-  late String phase = widget.proposal['phase'] as String? ?? 'acconto';
+  late int year =
+      widget.proposal['year'] as int? ??
+      widget.archive.rules.defaultYear(DateTime.now());
+  late String phase =
+      widget.proposal['phase'] as String? ??
+      widget.archive.rules.defaultPhase(DateTime.now(), year: year);
   late String code = widget.proposal['comune'] as String? ?? '';
   late String tributo = widget.proposal['tributo'] as String? ?? '3918';
   late String principal = widget.proposal['due_cents'] is int
@@ -147,7 +155,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
                     initialValue: year,
                     decoration: const InputDecoration(labelText: 'Anno'),
                     items: [
-                      for (final y in [2026, 2025])
+                      for (final y in {...widget.archive.rules.years, year})
                         DropdownMenuItem(value: y, child: Text('$y')),
                     ],
                     onChanged: busy ? null : (v) => edit(() => year = v!),
@@ -492,8 +500,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
       context,
       'Data prevista di pagamento',
       civil(date),
-      first: DateTime(2025),
-      last: DateTime(2030),
+      first: DateTime(widget.archive.rules.years.last),
     );
     if (selected != null && mounted)
       edit(() => date = DateTime.parse(selected));

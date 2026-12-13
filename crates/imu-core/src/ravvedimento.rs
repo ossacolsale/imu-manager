@@ -15,6 +15,8 @@ pub(crate) struct Schedule {
     pub declaration_divisor: u8,
     pub later_divisor: u8,
     pub relaxed_from: NaiveDate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sanction_through: Option<NaiveDate>,
     pub years: Vec<Year>,
     pub source: String,
 }
@@ -22,9 +24,9 @@ pub(crate) struct Schedule {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Year {
-    year: i32,
-    advance_due: NaiveDate,
-    balance_due: NaiveDate,
+    pub year: i32,
+    pub advance_due: NaiveDate,
+    pub balance_due: NaiveDate,
     declaration_due: NaiveDate,
     interest_per_10000: u16,
     interest_source: String,
@@ -44,7 +46,7 @@ impl Schedule {
             && !self.years.is_empty()
             && self.years.windows(2).all(|p| p[0].year < p[1].year)
             && self.years.iter().all(|y| {
-                (2025..=2100).contains(&y.year)
+                (2020..=9998).contains(&y.year)
                     && y.advance_due.year() == y.year
                     && y.balance_due.year() == y.year
                     && y.advance_due < y.balance_due
@@ -107,6 +109,9 @@ pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
         Operation::Saldo => y.balance_due,
         Operation::Annual => return Err(invalid("phase")),
     };
+    if schedule.sanction_through.is_some_and(|end| i.date > end) {
+        return Err(blocked("missing_sanction", "date", None));
+    }
     let delay = (i.date - due).num_days();
     if delay < 1 {
         return Err(blocked("not_late", "date", None));
