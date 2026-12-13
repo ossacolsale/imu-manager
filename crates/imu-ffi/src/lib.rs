@@ -1,4 +1,5 @@
 mod f24;
+mod f24a0;
 
 use std::{panic::catch_unwind, ptr, slice};
 
@@ -43,6 +44,15 @@ pub unsafe extern "C" fn imu_pdf_text_v1(input: *const u8, len: usize, out: *mut
 pub unsafe extern "C" fn imu_f24_v1(input: *const u8, len: usize, out: *mut ImuBuffer) -> i32 {
     call(input, len, out, |bytes| {
         f24::render(bytes).unwrap_or_default()
+    })
+}
+
+/// # Safety
+/// Supply a readable F24A0 request and a writable output buffer.
+#[no_mangle]
+pub unsafe extern "C" fn imu_f24a0_v1(input: *const u8, len: usize, out: *mut ImuBuffer) -> i32 {
+    call(input, len, out, |bytes| {
+        f24a0::render(bytes).unwrap_or_default()
     })
 }
 

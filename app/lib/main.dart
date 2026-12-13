@@ -169,6 +169,11 @@ class _HomeState extends State<Home> {
                   'Esporta più F24',
                   Icons.picture_as_pdf_outlined,
                 ),
+                ActionEntry(
+                  'pdf_settings',
+                  'Esportazione PDF',
+                  Icons.settings_outlined,
+                ),
                 ActionEntry('rates', 'Aliquota manuale', Icons.percent),
                 ActionEntry('ravvedimento', 'Ravvedimento', Icons.event_repeat),
               ],
@@ -309,6 +314,45 @@ class _HomeState extends State<Home> {
       false;
 
   Future<void> storage(String action) async {
+    if (action == 'pdf_settings') {
+      var qr = await archive.f24QrEnabled();
+      if (!mounted) return;
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: const Text('Esportazione PDF'),
+            content: SizedBox(
+              width: 440,
+              child: SwitchListTile(
+                title: const Text('Allega pagina QR F24Q (sperimentale)'),
+                subtitle: const Text(
+                  'Il QR contiene i dati fiscali della delega e può essere letto da chiunque vi abbia accesso.',
+                ),
+                value: qr,
+                onChanged: (v) => update(() => qr = v),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Annulla'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Salva'),
+              ),
+            ],
+          ),
+        ),
+      );
+      try {
+        if (saved == true) await archive.setF24QrEnabled(qr);
+      } catch (e) {
+        if (mounted) await showProblem(context, e);
+      }
+      return;
+    }
     if (action == 'location' && widget.preferences != null) {
       final next = await Navigator.push<Archive>(
         context,

@@ -76,11 +76,17 @@ Json? parseMefRates(String raw, int year, String town) {
       base.length - rentalScenarios.where(base.containsKey).length;
   final variants = <Json>[];
   final restrictions = <Json>[];
-  void restrict(String scenario, String reason, [List<String>? categories]) {
+  void restrict(
+    String scenario,
+    String reason, {
+    List<String>? categories,
+    String? excerpt,
+  }) {
     restrictions.add({
       'scenario': scenario,
       'reason': reason,
       if (categories != null) 'categories': categories,
+      if (excerpt != null) 'excerpt': excerpt.trim(),
     });
   }
 
@@ -97,9 +103,13 @@ Json? parseMefRates(String raw, int year, String town) {
   ).firstMatch(header);
   if (assimilation?[1]?.toUpperCase() != 'NO') {
     for (final s in ['ordinary', 'agreed_rent', 'free_rent', 'loan']) {
-      restrict(s, 'Assimilazione comunale per anziani o disabili', [
-        for (final n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11]) 'A/$n',
-      ]);
+      restrict(
+        s,
+        'Assimilazione comunale per anziani o disabili',
+        categories: [
+          for (final n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11]) 'A/$n',
+        ],
+      );
     }
   }
 
@@ -108,6 +118,12 @@ Json? parseMefRates(String raw, int year, String town) {
     caseSensitive: false,
   );
   final additional = listing.substring(lastBaseEnd).trim();
+  if (RegExp(
+    r'Fabbricati appartenenti al\s+(?!gruppo)|Altri\s+(?!fabbricati)Categoria catastale:',
+    caseSensitive: false,
+  ).hasMatch(additional)) {
+    restrict('*', 'Il PDF ha disallineato le colonne di un rigo differenziato');
+  }
   final headings = labels
       .allMatches(additional)
       .where(
@@ -143,13 +159,15 @@ Json? parseMefRates(String raw, int year, String town) {
             else
               'main_home',
           ];
-    if (heading.startsWith('altri') &&
-        block.toLowerCase().contains('tipo contratto:')) {
+    if (heading.startsWith('altri')) {
       final lower = block.toLowerCase();
-      if (lower.contains('locazione a canone libero')) {
+      if (lower.contains('abitazione locata o in comodato'))
+        applies = rentalScenarios;
+      if (lower.contains('tipo contratto: locazione a canone libero')) {
         applies = ['free_rent'];
-      } else if (lower.contains('n.431/1998') ||
-          lower.contains('n. 431/1998')) {
+      } else if (RegExp(
+        r'tipo contratto:\s*locazione\b.{0,100}\bn\.\s*431/1998',
+      ).hasMatch(lower)) {
         applies = ['agreed_rent'];
       } else if (lower.contains('tipo contratto: comodato')) {
         applies = ['loan'];
@@ -158,37 +176,63 @@ Json? parseMefRates(String raw, int year, String town) {
     final categoryMatches = RegExp(
       r'(?:^|\s)-\s*([A-E]/[0-9]{1,2})\b',
       caseSensitive: false,
-    ).allMatches(block).map((m) => m[1]!.toUpperCase()).toSet();
-    final categoryHeader = RegExp(
-      r'Categoria catastale\s*:',
+    );
+    final selectors = RegExp(
+      r'\bCategoria catastale\s*:\s*',
       caseSensitive: false,
-    ).allMatches(block).length;
-    final categoryOnly =
-        applies.length == 1 &&
-        applies.single == 'productive_d' &&
-        RegExp(
-          r'^Fabbricati appartenenti al gruppo catastale D\s+Categoria catastale:\s*-\s*D/3\s+Teatri, cinematografi, sale per concerti e spettacoli e simili\s*\(con fine di lucro\)\s+' +
-              _number +
-              r'$',
-          caseSensitive: false,
-        ).hasMatch(block.trim());
+    ).allMatches(block).toList();
+    final selector = selectors.length == 1 ? selectors.single : null;
     final amounts = RegExp(_number).allMatches(block).toList();
+    final selection = selector == null
+        ? ''
+        : block
+              .substring(selector.end)
+              .split(
+                RegExp(
+                  r'\s+-\s+(?![A-E]/\d)\S[^:%]{0,80}:',
+                  caseSensitive: false,
+                ),
+              )
+              .first
+              .trim();
+    final categories = categoryMatches
+        .allMatches(selection)
+        .map((m) => m[1]!.toUpperCase())
+        .toSet();
+    // The ministerial selector is an explicit list of cadastral categories.
+    // Further field labels or unrecognized list entries require review.
+    final categoryOnly =
+        categories.isNotEmpty &&
+        categoryMatches.matchAsPrefix(selection) != null &&
+        RegExp(
+          r"^(?:\s*|\s*\(fabbricati diversi dall'abitazione principale e dai fabbricati appartenenti al gruppo catastale D\)\s*(?:Immobili di categoria [A-Z0-9/, ]+)?\s*)$",
+          caseSensitive: false,
+        ).hasMatch(block.substring(start.end - start.start, selector!.start)) &&
+        block.substring(selector.end).trim() == selection &&
+        !RegExp(
+          r':|\s-\s+(?![A-E]/\d)|\b(?:solo se|a condizione|ubicati|locati|destinati)\b',
+          caseSensitive: false,
+        ).hasMatch(selection);
     if (categoryOnly &&
         amounts.length == 1 &&
-        _inBounds(applies.single, _percent(amounts.single))) {
-      variants.add({
-        'scenario': 'productive_d',
-        'category': 'D/3',
-        'per_100000': _percent(amounts.single),
-      });
+        amounts.single.end == block.trimRight().length &&
+        applies.every((s) => _inBounds(s, _percent(amounts.single)))) {
+      for (final scenario in applies) {
+        for (final category in categories) {
+          variants.add({
+            'scenario': scenario,
+            'category': category,
+            'per_100000': _percent(amounts.single),
+          });
+        }
+      }
     } else {
       for (final s in applies) {
         restrict(
           s,
           'Aliquota differenziata con condizioni da verificare',
-          categoryHeader == 1 && categoryMatches.isNotEmpty
-              ? categoryMatches.toList()
-              : null,
+          categories: categories.isEmpty ? null : categories.toList(),
+          excerpt: block,
         );
       }
     }
@@ -221,28 +265,36 @@ Json? parseMefRates(String raw, int year, String town) {
         restrict('*', 'Elenco delle agevolazioni incompleto');
       for (final entry in entries) {
         final benefit = entry.toLowerCase();
-        if (benefit.startsWith(
-          'immobili di proprietà di onlus o enti del terzo settore',
-        ))
+        // The assessment only supports natural-person taxpayers.
+        if (RegExp(
+          r'^immobili di propriet[aà] di (?:onlus|enti del terzo settore)\b',
+        ).hasMatch(benefit))
           continue;
-        if (benefit.startsWith('immobili dati in comodato gratuito')) {
+        if (RegExp(r'comma\s+777,\s*lett\.\s*e\)').hasMatch(benefit)) {
           restrict(
             'loan',
             'Esenzione comunale per immobili concessi in comodato a enti',
+            excerpt: entry,
           );
-        } else if (benefit.startsWith(
-              'esercizi commerciali e artigianali situati in zone precluse al traffico',
-            ) &&
-            benefit.contains('opere pubbliche')) {
+        } else if (RegExp(
+          r'comma\s+86,\s*della legge n\.\s*549',
+        ).hasMatch(benefit)) {
           for (final s in ['ordinary', 'productive_d']) {
             restrict(
               s,
               'Agevolazione per esercizi commerciali o artigianali interessati da cantieri',
-              s == 'ordinary' ? ['C/1', 'C/3'] : ['D/8'],
+              categories: s == 'ordinary'
+                  ? ['C/1', 'C/3']
+                  : ['D/1', 'D/7', 'D/8'],
+              excerpt: entry,
             );
           }
         } else {
-          restrict('*', 'Agevolazione comunale dal perimetro da verificare');
+          restrict(
+            '*',
+            'Agevolazione comunale dal perimetro da verificare',
+            excerpt: entry,
+          );
         }
       }
     }
@@ -252,18 +304,20 @@ Json? parseMefRates(String raw, int year, String town) {
   return {'rates': base, 'variants': variants, 'restrictions': restrictions};
 }
 
-String? unresolvedMef(Json data, String scenario, String category) {
+Json? unresolvedMefRule(Json data, String scenario, String category) {
   final rules = (data['restrictions'] as List? ?? []).cast<Json>();
   return rules
-          .where(
-            (r) =>
-                (r['scenario'] == '*' || r['scenario'] == scenario) &&
-                (r['categories'] == null ||
-                    (r['categories'] as List).contains(category)),
-          )
-          .firstOrNull?['reason']
-      as String?;
+      .where(
+        (r) =>
+            (r['scenario'] == '*' || r['scenario'] == scenario) &&
+            (r['categories'] == null ||
+                (r['categories'] as List).contains(category)),
+      )
+      .firstOrNull;
 }
+
+String? unresolvedMef(Json data, String scenario, String category) =>
+    unresolvedMefRule(data, scenario, category)?['reason'] as String?;
 
 int? mefRate(Json data, String scenario, String category) {
   if (unresolvedMef(data, scenario, category) != null) return null;
@@ -282,7 +336,7 @@ Json? parseMefMinimum(String raw) {
   final text = _normalized(
     raw.replaceAllMapped(
       RegExp(
-        r'^\s*Art(?:\s*icolo|\.)\s*(\d+)\s*\.',
+        r'^[ \t]*Art(?:\s*icolo|\.)[ \t]*(\d+)(?:[ \t]*[–—-][ \t]+[^\r\n]+|[ \t]*\.?[ \t]*)$',
         caseSensitive: false,
         multiLine: true,
       ),
@@ -290,33 +344,54 @@ Json? parseMefMinimum(String raw) {
     ),
   );
   final clauses = RegExp(
-    r"(?:non si fa luogo al versamento(?: del tributo)?(?: nel caso in cui)?|(?:il )?versamento (?:dell'imposta )?non (?:è dovuto|deve essere (?:effettuato|eseguito))|l'imposta non (?:è dovuta|si versa))\s+(?:(?:se|quando|qualora)\s+)?(?:l'imposta (?:dovuta|annua|annuale)\s+(?:sia|risulti|è)\s+)?(pari o inferiore|inferiore o pari|uguale o inferiore|inferiore)\s+(?:ad?|a)\s*(?:euro\s*|€\s*)?([0-9]+)(?:[,.]([0-9]{1,2}))?\b",
+    r"(?:non si (?:fa luogo|procede) al versamento(?: dell'imposta| del tributo)?(?: nel caso in cui)?|(?:il )?versamento(?: dell'imposta| in fase di riscossione volontaria)? non (?:è dovuto|deve essere (?:effettuato|eseguito))|non sono dovuti versamenti|l'imposta non (?:è (?:dovuta|versata)|deve essere versata|si versa))"
+    r"\s+(?:(?:se|quando|qualora)\s+)?(?:(?:l'imposta|l'importo|l'ammontare|il tributo|essa|esso)\b[^.;:]{0,135}?\s+(?:sia|risulti|è)\s+)?"
+    r"(pari o inferiore|inferiore o pari|uguale o inferiore|inferiore o uguale|inferiore)\s+ad?\s*(?:euro\s*|€\s*)?([0-9]+)(?:(?:\s*,\s*|\.)([0-9]{1,3}))?(?!\s*,\s*\d|\.\d|\d)\b",
     caseSensitive: false,
   );
-  final values = <(int, bool, String)>{};
+  final values = <(int, bool, String), String>{};
   for (final clause in clauses.allMatches(text)) {
     final window = text.substring(
       clause.start,
-      (clause.end + 270).clamp(0, text.length),
+      (clause.end + 180).clamp(0, text.length),
     );
-    if (!RegExp(
-      r"annuale|annuo|ammontare complessivo del debito tributario|complessivamente dovuta",
+    final annual = RegExp(
+      r"\bannu(?:[oa]|i|ale|alità)\b|\bper l'anno\b|ammontare complessivo del debito tributario",
       caseSensitive: false,
-    ).hasMatch(window))
+    );
+    final suffix = text.substring(
+      clause.end,
+      (clause.end + 180).clamp(0, text.length),
+    );
+    final immediateScope = RegExp(
+      r'^\s*(?:(?:euro|€)\s*)?annui\b',
+      caseSensitive: false,
+    );
+    final nextSentence = RegExp(
+      r'^\s*(?:euro\s*)?\.\s*(?:tale importo|l\x27importo si intende)\b',
+      caseSensitive: false,
+    );
+    if (!annual.hasMatch(clause[0]!) &&
+        !immediateScope.hasMatch(suffix) &&
+        !(nextSentence.hasMatch(suffix) && annual.hasMatch(suffix)))
       continue;
     final articles = RegExp(
       r'@@(\d+)@@',
     ).allMatches(text.substring(0, clause.start));
     final amount = int.tryParse(clause[2]!);
-    if (amount == null || amount > 10000) continue;
-    values.add((
-      amount * 100 + int.parse((clause[3] ?? '').padRight(2, '0')),
+    final decimals = clause[3] ?? '';
+    if (amount == null || amount > 10000 || decimals.length > 2) continue;
+    values[(
+      amount * 100 + int.parse(decimals.padRight(2, '0')),
       clause[1]!.toLowerCase() != 'inferiore',
       articles.lastOrNull?[1] ?? '',
-    ));
+    )] = window
+        .split(RegExp(r'@@\d+@@'))
+        .first
+        .trim();
   }
   if (values.length != 1) return null;
-  final (cents, inclusive, article) = values.single;
+  final (cents, inclusive, article) = values.keys.single;
   final defer = RegExp(
     r"(?:prima rata|acconto).{0,180}(?:importo minimo|soglia).{0,100}(?:può|puo) essere versat[oa].{0,60}saldo",
     caseSensitive: false,
@@ -326,5 +401,6 @@ Json? parseMefMinimum(String raw) {
     'inclusive': inclusive ? 1 : 0,
     if (defer) 'defer_advance': 1,
     if (article.isNotEmpty) 'article': article,
+    'excerpt': values.values.single,
   };
 }

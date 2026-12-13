@@ -9,6 +9,8 @@ import 'civil_input.dart';
 import '../people/picker.dart';
 import '../reports/documents.dart';
 import '../reports/f24.dart';
+import '../reports/f24a0.dart';
+import '../reports/file_names.dart';
 
 String f24Line(Json row) {
   String flag(String key) => row[key] == true ? 'Sì' : 'No';
@@ -280,10 +282,25 @@ class _RavvedimentoState extends State<Ravvedimento> {
                   label: const Text('Copia rigo F24'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: busy ? null : exportRavvedimento,
+                  onPressed: busy ? null : () => exportRavvedimento(),
                   icon: const Icon(Icons.picture_as_pdf_outlined),
                   label: const Text('PDF F24 ufficiale'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => exportRavvedimento(telematic: true),
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: const Text('Esporta F24A0'),
+                ),
+                if (civil(date).compareTo(civil(DateTime.now())) >= 0)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : flagForBatch,
+                    icon: const Icon(Icons.folder_zip_outlined),
+                    label: const Text(
+                      'Conferma da pagare e aggiungi alle esportazioni',
+                    ),
+                  ),
 
                 if (!date.isAfter(DateTime.now())) ...[
                   input(
@@ -349,7 +366,26 @@ class _RavvedimentoState extends State<Ravvedimento> {
       edit(() => person = selected['id'] as String);
   }
 
-  Future<void> exportRavvedimento() async {
+  Future<void> flagForBatch() async {
+    setState(() => busy = true);
+    try {
+      await widget.archive.flagRavvedimento(person!, entered!, result!);
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Ravvedimento da pagare disponibile in Esporta più F24.',
+            ),
+          ),
+        );
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> exportRavvedimento({bool telematic = false}) async {
     setState(() => busy = true);
     try {
       final current = await widget.archive.previewRavvedimento(
@@ -366,8 +402,43 @@ class _RavvedimentoState extends State<Ravvedimento> {
       final taxpayer = (await widget.archive.people()).singleWhere(
         (p) => p['id'] == person,
       );
-      final bytes = await officialF24([(current, taxpayer)]);
-      await exportPdf(bytes, 'f24-ravvedimento-$year-$phase');
+      if (telematic) {
+        final accounts = (await widget.archive.bankAccounts(
+          person!,
+        )).where((a) => (a['iban'] as String).startsWith('IT')).toList();
+        if (!mounted) return;
+        await saveTelematicF24(
+          context,
+          current,
+          taxpayer,
+          DateTime.parse(current['date'] as String),
+          accounts: accounts,
+          isCurrent: () async {
+            final fresh = await widget.archive.previewRavvedimento(
+              person!,
+              entered!,
+            );
+            return fresh['status'] == 'ok' &&
+                fresh['payment_total_cents'] ==
+                    current['payment_total_cents'] &&
+                fresh['principal_cents'] == current['principal_cents'];
+          },
+        );
+        return;
+      }
+      final bytes = await officialF24([
+        (current, taxpayer),
+      ], qr: await widget.archive.f24QrEnabled());
+      await exportPdf(
+        bytes,
+        exportName(
+          'F24',
+          personFileLabel(taxpayer),
+          year,
+          'ravvedimento',
+          'pdf',
+        ),
+      );
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {

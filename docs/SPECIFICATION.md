@@ -16,6 +16,8 @@ Un workspace Cargo e una sola app Flutter. Usare SQLite tramite Drift sul lato D
 
 ## 2. Modello relazionale e temporale
 
+Lo schema privato 5 aggiunge conti, titolari, conto preferito con vincolo di cointestazione, conferme di F24 da pagare, ravvedimenti da esportare e preferenza QR. Gli aggiornamenti e il ripristino passano per le migrazioni transazionali esistenti. Gli snapshot nuovi includono la denominazione storica dei Comuni e l’anagrafica necessaria all’anteprima.
+
 PK indica la chiave primaria. Gli identificativi privati sono UUID generati localmente. Date civili ISO Gregoriane senza fuso per gli effetti fiscali, istanti UTC per registrazione e audit. Ogni intervallo vale da `dal` incluso ad `al` escluso, con fine nulla per un periodo aperto. La UI che chiede l'ultimo giorno incluso lo converte una sola volta. Separare efficacia e conoscenza del dato. Un atto pubblicato dopo la decorrenza conserva entrambe le date.
 
 ### public.sqlite
@@ -148,3 +150,9 @@ Conservare per ogni cella almeno un calcolo atteso ricostruito dalle fonti indip
 Le date civili si inseriscono in formato italiano, con calendario facoltativo, e si salvano in ISO. L’inizio del possesso convenzionale va marcato separatamente dalla data effettiva. Un calcolo può usare una data convenzionale solo per periodi coperti dalla dichiarazione di possesso già in essere. Il collegamento fra diritti complementari è facoltativo, raggruppa porzioni riconosciute e non cambia la validazione fiscale. Le anagrafiche possono appartenere a più gruppi organizzativi senza duplicare soggetti o immobili.
 
 La posizione dell’archivio attivo è separata dai dati. `IMU_DATA_DIR` prevale sulla preferenza. Dopo validazione e apertura della destinazione si attiva il nuovo percorso. Il ripristino installa una generazione nuova, mantenendo la precedente, e incorpora i prospetti e cache MEF con checksum. Le fonti pubbliche in cache restano distinte dal database privato.
+
+### Calcolo, documenti ed esportazioni
+
+La versione 1 del dettaglio conserva nel risultato Rust la base e la quota mensile, le fonti e gli importi lordi esatti per immobile, fase e tributo. Ogni rigo conserva detrazione, azzeramento per soglia, arrotondamento, acconto sottratto, versamenti e importo F24. La schermata e il PDF usano la stessa rappresentazione. Lo storico legge i risultati conservati e indica l’assenza di dettaglio negli snapshot precedenti.
+
+PDF e F24A0 usano la stessa selezione di righi validati. L’esportazione telematica scrive in Rust i record A/M/V/Z del profilo contribuente con un massimo di quattro righi EL per record V e una sola detrazione per V. I dati personali e i conti restano locali. Il destinatario prepara il file in File Internet. Il PDF vettoriale usa il modello AdE per entrambe le copie, con sovrastampe rosse sulle anteprime. L’allegato F24Q2 facoltativo è una pagina abbinata a ciascuna delega definitiva. [Attribuzioni e riferimenti](F24-ATTRIBUTION.md)

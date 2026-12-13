@@ -2,15 +2,30 @@ import 'package:flutter/services.dart';
 
 import '../native/engine.dart';
 import '../people/fiscal_code.dart';
+import 'f24q.dart';
 
-const officialF24Version = 'f24-ade-semplificato-vettoriale-1';
+const officialF24Version = 'f24-ade-semplificato-vettoriale-2';
 
-Future<Uint8List> officialF24(List<(Json, Json)> documents) =>
-    officialF24Layouts([
-      for (final (result, person) in documents) ...f24Layout(result, person),
-    ]);
+Future<Uint8List> officialF24(
+  List<(Json, Json)> documents, {
+  bool qr = false,
+}) async {
+  final pages = <Object>[];
+  for (final (result, person) in documents) {
+    final layout = f24Layout(result, person);
+    final model = qr ? f24Data(result, person) : null;
+    for (final (index, fields) in layout.indexed) {
+      pages.add(fields);
+      if (model != null) {
+        final rows = model.rows.skip(index * 10).take(10).toList();
+        pages.add({'qr': f24qMatrix(f24qText(model.person, rows))});
+      }
+    }
+  }
+  return officialF24Layouts(pages);
+}
 
-Future<Uint8List> officialF24Layouts(List<List<Json>> layout) async {
+Future<Uint8List> officialF24Layouts(List<Object> layout) async {
   final template = await rootBundle.load('assets/f24-ade.pdf');
   return f24Bytes(
     template.buffer.asUint8List(template.offsetInBytes, template.lengthInBytes),
@@ -18,14 +33,18 @@ Future<Uint8List> officialF24Layouts(List<List<Json>> layout) async {
   );
 }
 
-List<List<Json>> f24Layout(Json result, Json person) {
+({Json person, List<Json> rows}) f24Data(
+  Json result,
+  Json person, {
+  bool preview = false,
+}) {
   final origin = result['operation'];
   final ravvedimento =
       origin == null &&
       (result['rows'] as List?)?.every((r) => r['ravvedimento'] == true) ==
           true;
   if (result['status'] != 'ok' ||
-      (!ravvedimento && result['payment_candidate'] != true)) {
+      (!preview && !ravvedimento && result['payment_candidate'] != true)) {
     throw StateError('Serve un calcolo fiscalmente verificato.');
   }
   String requiredField(String key, String label) {
@@ -33,7 +52,8 @@ List<List<Json>> f24Layout(Json result, Json person) {
         .trim()
         .toUpperCase()
         .replaceAll('’', "'");
-    if (value.isEmpty) throw StateError('Completa $label nei dati anagrafici.');
+    if (value.isEmpty && !preview)
+      throw StateError('Completa $label nei dati anagrafici.');
     if (value.runes.any((r) => r < 32 || r > 255)) {
       throw StateError(
         'Il modello non riesce a rappresentare tutti i caratteri di $label.',
@@ -50,22 +70,33 @@ List<List<Json>> f24Layout(Json result, Json person) {
   final sex = requiredField('sex', 'il sesso anagrafico');
   final born = requiredField('born', 'la data di nascita');
   final problem = fiscalCodeProblem(code, person);
-  if (problem != null) throw StateError(problem);
-  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(born) ||
-      !RegExp(r'^[A-Z]{2}$').hasMatch(province) ||
-      !['M', 'F'].contains(sex)) {
+  if (!preview && problem != null) throw StateError(problem);
+  if (!preview &&
+      (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(born) ||
+          !RegExp(r'^[A-Z]{2}$').hasMatch(province) ||
+          !['M', 'F'].contains(sex))) {
     throw StateError('Controlla data, provincia e sesso nei dati anagrafici.');
   }
-  final parts = born.split('-');
+  final usePayment = ravvedimento || result['payment_candidate'] == true;
   final rows = (result['rows'] as List)
       .cast<Json>()
-      .where((r) => ravvedimento || r['payment_line'] == true)
+      .where(
+        (r) => usePayment
+            ? ravvedimento || r['payment_line'] == true
+            : (r['remaining_cents'] as int) > 0,
+      )
       .toList();
   int amount(Json row) =>
-      (row['payment_cents'] ?? row['remaining_cents']) as int;
+      (usePayment
+              ? row['payment_cents'] ?? row['remaining_cents']
+              : row['remaining_cents'])
+          as int;
   final actual = rows.fold<int>(0, (total, r) => total + amount(r));
   if (rows.isEmpty ||
-      actual != result['payment_total_cents'] ||
+      actual !=
+          (usePayment
+              ? result['payment_total_cents']
+              : result['remaining_cents']) ||
       rows.any(
         (r) =>
             amount(r) <= 0 ||
@@ -78,6 +109,46 @@ List<List<Json>> f24Layout(Json result, Json person) {
     throw StateError('Verifica gli importi e i righi risultanti dal calcolo.');
   }
 
+  return (
+    person: {
+      'cf': code,
+      'first': first,
+      'last': last,
+      'birth_place': place,
+      'birth_province': province,
+      'sex': sex,
+      'born': born,
+    },
+    rows: [
+      for (final row in rows)
+        {
+          for (final key in ['comune', 'tributo', 'year', 'count'])
+            key: row[key],
+          for (final flag in ['ravvedimento', 'changed', 'acconto', 'saldo'])
+            flag: row[flag] == true,
+          'deduction_cents': row['tributo'] == '3912'
+              ? row['deduction_cents'] as int? ?? 0
+              : 0,
+          'amount_cents': amount(row),
+        },
+    ],
+  );
+}
+
+List<List<Json>> f24Layout(Json result, Json person, {bool preview = false}) {
+  final model = f24Data(result, person, preview: preview);
+  final {
+    'cf': code as String,
+    'first': first as String,
+    'last': last as String,
+    'birth_place': place as String,
+    'birth_province': province as String,
+    'sex': sex as String,
+    'born': born as String,
+  } = model.person;
+  final parts = born.split('-');
+  final rows = model.rows;
+  int amount(Json row) => row['amount_cents'] as int;
   final pages = <List<Json>>[];
   for (var start = 0; start < rows.length; start += 10) {
     final pageRows = rows.skip(start).take(10).toList();
@@ -90,7 +161,9 @@ List<List<Json>> f24Layout(Json result, Json person) {
       bool center = false,
       bool right = false,
       double size = 8.5,
+      bool warning = false,
     }) {
+      if (text.isEmpty) return;
       final needed = text.length * size * .6;
       if (needed > width) size *= width / needed;
       if (size < 5)
@@ -109,12 +182,8 @@ List<List<Json>> f24Layout(Json result, Json person) {
         'y': y,
         'size': size,
         'text': text,
+        if (warning) 'warning': true,
       });
-    }
-
-    void money(double comma, double y, int cents) {
-      field(comma - 50, y, 48, '${cents ~/ 100}', right: true);
-      field(comma + 3, y, 14, (cents % 100).toString().padLeft(2, '0'));
     }
 
     void cells(double x, double step, double y, String characters) {
@@ -123,19 +192,44 @@ List<List<Json>> f24Layout(Json result, Json person) {
       }
     }
 
+    void money(double comma, double y, int cents, {double width = 60}) {
+      field(comma - width - 2, y, width, '${cents ~/ 100}', right: true);
+      cells(comma + .5, 7.1, y, (cents % 100).toString().padLeft(2, '0'));
+    }
+
     for (final offset in [0.0, 408.0]) {
-      cells(113.10, 14.40, 103 + offset, code);
-      field(114, 125 + offset, 290, last);
-      field(417, 125 + offset, 142, first);
-      cells(113.10, 14.40, 151 + offset, '${parts[2]}${parts[1]}${parts[0]}');
-      field(231, 151 + offset, 25, sex, center: true);
-      field(262, 151 + offset, 278, place);
-      field(541, 151 + offset, 23, province, center: true);
+      if (preview) {
+        field(
+          342,
+          54 + offset,
+          219,
+          'ANTEPRIMA - NON PAGABILE',
+          size: 13,
+          warning: true,
+        );
+        field(
+          325,
+          174 + offset,
+          205,
+          'NON PRESENTARE',
+          size: 12,
+          warning: true,
+        );
+      }
+      if (code.length == 16) cells(113.10, 14.40, 104 + offset, code);
+      field(115, 126 + offset, 291, last);
+      field(418, 126 + offset, 145, first);
+      if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(born)) {
+        cells(113.10, 14.40, 151 + offset, '${parts[2]}${parts[1]}${parts[0]}');
+      }
+      field(242.5, 151 + offset, 14.5, sex, center: true);
+      field(273, 151 + offset, 254, place);
+      if (province.length == 2) cells(538.2, 14.2, 151 + offset, province);
       for (final (index, row) in pageRows.indexed) {
-        final y = 215 + 12.0 * index + offset;
+        final y = 214 + 12.0 * index + offset;
         cells(30.4, 18.15, y, 'EL');
         field(77, y, 38, row['tributo'] as String, center: true);
-        cells(117.0, 11.0, y, row['comune'] as String);
+        cells(117.8, 10.55, y, row['comune'] as String);
         if (row['ravvedimento'] == true) field(173, y, 10, 'X', center: true);
         if (row['changed'] == true) field(190, y, 10, 'X', center: true);
         if (row['acconto'] == true) field(210, y, 10, 'X', center: true);
@@ -144,10 +238,14 @@ List<List<Json>> f24Layout(Json result, Json person) {
         field(311, y, 33, '${row['year']}', center: true);
         if (row['deduction_cents'] case final int deduction
             when deduction > 0 && row['tributo'] == '3912')
-          money(383, y, deduction);
-        money(469, y, amount(row));
+          money(384.0, y, deduction, width: 32);
+        money(469.3, y, amount(row));
       }
-      money(551, 335 + offset, pageRows.fold(0, (sum, r) => sum + amount(r)));
+      money(
+        551.9,
+        334.5 + offset,
+        pageRows.fold(0, (sum, r) => sum + amount(r)),
+      );
     }
     pages.add(list);
   }

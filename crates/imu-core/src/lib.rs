@@ -414,6 +414,9 @@ struct Assessed<'a> {
     asset: &'a Asset,
     month: u32,
     base: Rational,
+    basis_percent: i64,
+    multiplier: u16,
+    uplift_percent: u8,
     share: Rational,
     changed: bool,
     reduction: Rational,
@@ -549,6 +552,9 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
             asset: a,
             month: m,
             base: base_amount,
+            basis_percent,
+            multiplier: base.multiplier,
+            uplift_percent: base.uplift_percent,
             share: share.clone(),
             changed,
             reduction: ratio(i64::from(tax_percent), 100),
@@ -576,7 +582,7 @@ fn book<'a>(
     item: &Assessed<'a>,
     rate: &Rate,
     manual: bool,
-) -> Result<Rational> {
+) -> Result<(Rational, Vec<Value>)> {
     let (scenario, code) = item.local.unwrap();
     let a = item.asset;
     let base = &item.base * &item.share * &item.reduction / ratio(12, 1);
@@ -586,10 +592,12 @@ fn book<'a>(
     } else {
         ratio(0, 1)
     };
+    let mut parts = Vec::new();
     for (code, amount) in [(code, &total - &state), ("3925", state)] {
         if amount == ratio(0, 1) {
             continue;
         }
+        parts.push(json!({"tributo":code,"gross_cents":exact(&amount)}));
         let key = (a.comune.as_str(), code);
         let row = ledger.entry(key).or_default();
         row.tax += &amount;
@@ -607,7 +615,7 @@ fn book<'a>(
             entry.1 = ratio(20000, 12 * i64::from(count));
         }
     }
-    Ok(total)
+    Ok((total, parts))
 }
 
 type Deductions<'a> = BTreeMap<(Key<'a>, &'a str, u32), (Rational, Rational)>;
@@ -642,6 +650,11 @@ fn evaluate<'a>(
             "source":a.rules.iter().map(|r|r.1).collect::<Vec<_>>().join(" · "),
             "month":a.month,"months":1,"first_semester":i32::from(a.month<=6),"share":exact(&a.share),
             "base_cents":exact(&a.base),"tax_cents":exact(&ratio(0,1)),"exempt":a.local.is_none()});
+        step["property"] = json!({"comune":asset.comune,"category":asset.category,"kind":asset.kind,
+            "usage":asset.usage,"from":asset.from,"until":asset.until,
+            "income_cents":asset.income_cents,"basis_percent":a.basis_percent,"multiplier":a.multiplier,
+            "uplift_percent":a.uplift_percent,"tax_factor":exact(&a.reduction)});
+        step["phase_amounts"] = json!({});
         if let Some((scenario, _)) = a.local {
             if req.operation != Operation::Acconto {
                 let (r, manual, minimum) = rates
@@ -649,7 +662,9 @@ fn evaluate<'a>(
                     .ok_or_else(|| rate_issue("missing_rate", asset, scenario, req.year))?;
                 set_minimum(&mut out.current_minima, &asset.comune, minimum)
                     .map_err(|_| rate_issue("minimum_conflict", asset, scenario, req.year))?;
-                let tax = book(&mut out.annual, &mut current_d, a, r, manual)?;
+                let (tax, parts) = book(&mut out.annual, &mut current_d, a, r, manual)?;
+                step["phase_amounts"]["annual"] =
+                    json!({"rate_per_100000":r.per_100000,"source":r.source,"parts":parts});
                 step["rate_source"] = json!(r.source);
                 step["rate_per_100000"] = json!(r.per_100000);
                 step["tax_cents"] = exact(&tax);
@@ -660,7 +675,9 @@ fn evaluate<'a>(
                         set_minimum(&mut out.prior_minima, &asset.comune, minimum).map_err(
                             |_| rate_issue("minimum_conflict", asset, scenario, req.year - 1),
                         )?;
-                        let tax = book(&mut out.advance, &mut advance_d, a, r, manual)?;
+                        let (tax, parts) = book(&mut out.advance, &mut advance_d, a, r, manual)?;
+                        step["phase_amounts"]["advance"] =
+                            json!({"rate_per_100000":r.per_100000,"source":r.source,"parts":parts});
                         step["advance_rate_source"] = json!(r.source);
                         if req.operation == Operation::Acconto {
                             step["tax_cents"] = exact(&tax)
@@ -982,6 +999,17 @@ fn calculate(mut req: Request) -> Result<Value> {
             payment_total += payable;
         }
         total += remaining;
+        let explain = |row: Option<&Amounts>,
+                       minimum: Option<&Minimum>,
+                       waived: bool,
+                       rounded: i64| {
+            let net = row.map_or_else(|| ratio(0, 1), |r| r.tax.clone());
+            let deduction = row.map_or_else(|| ratio(0, 1), |r| r.deduction.clone());
+            let before_rounding = if waived { ratio(0, 1) } else { net.clone() };
+            json!({"gross_cents":exact(&(&net + &deduction)),"deduction_cents":exact(&deduction),
+                "threshold_cents":exact(&(&net - &before_rounding)),"rounding_cents":exact(&(ratio(rounded,1) - before_rounding)),
+                "minimum":minimum,"rounded_cents":rounded})
+        };
         rows.push(json!({"key":format!("{comune}:{tributo}"),"comune":comune,"tributo":tributo,
             "beneficiary":if tributo=="3925" {"stato"} else {"comune"},
             "annual_cents":(req.operation!=Operation::Acconto).then_some(annual),
@@ -994,6 +1022,16 @@ fn calculate(mut req: Request) -> Result<Value> {
             "documented_advance_cents":documented_advance,
             "ordinary_balance_cents":balance,"payment_cents":payable,
             "saldo_due_cents":balance.map(|_| (annual - credited_advance.max(advance)).max(0)),
+            "settlement":{
+                "annual":(req.operation!=Operation::Acconto).then(|| explain(current,ledger.current_minima.get(comune),annual_min.contains(comune),annual)),
+                "advance":(!missing_rate && req.operation!=Operation::Annual).then(|| explain(prior,advance_minima.get(comune),
+                    annual_min.contains(comune) || under_min && local_advance_policy == Some(true),advance)),
+                "credited_advance_cents":credited_advance,
+                "advance_subtracted_cents":balance.map(|_| credited_advance.max(advance)),
+                "other_paid_cents":if req.operation==Operation::Acconto {0} else {paid-paid_advance},
+                "matched_payment_cents":reconciled,
+                "f24_cents":(candidate && payable>0).then_some(payable)
+            },
             "advance_late_unallocated":unallocated_advance,
             "advance_count":prior.map(|p|p.assets.len()),"advance_deduction_cents":advance_deduction,
             "unallocated_payment":unallocated,
@@ -1005,7 +1043,7 @@ fn calculate(mut req: Request) -> Result<Value> {
     Ok(
         json!({"status":"ok","core":env!("CARGO_PKG_VERSION"),"input_digest":digest(&req),
         "bundle_digest":digest(&req.bundle),"year":req.year,"operation":req.operation,"as_of":req.as_of,
-        "rows":rows,"trace":ledger.trace,"remaining_cents":total,
+        "rows":rows,"trace":ledger.trace,"remaining_cents":total,"detail_version":1,
         "advance_mode":req.advance_mode,
         "ordinary_balance_total_cents":if req.operation==Operation::Saldo {ordinary_total} else {None},"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
         "rounding_source":req.bundle.rounding_source,"installments_source":req.bundle.installments_source,

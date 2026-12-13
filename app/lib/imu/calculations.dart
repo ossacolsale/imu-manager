@@ -6,11 +6,15 @@ import '../assets/holdings.dart';
 import '../native/engine.dart';
 import '../reports/documents.dart';
 import '../reports/f24.dart';
+import '../reports/f24a0.dart';
+import '../reports/batch_f24.dart';
+import '../reports/file_names.dart';
 import '../people/people.dart';
 import '../storage/db.dart';
 import 'presentation.dart';
 import '../people/picker.dart';
 import 'civil_input.dart';
+import 'calculation_report.dart';
 import 'mef.dart';
 import 'mef_parser.dart';
 import 'advance_mode.dart';
@@ -253,6 +257,20 @@ class _CalculateState extends State<Calculate> {
       spacing: 12,
       runSpacing: 8,
       children: [
+        if (groupSelected)
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () => openBatchF24(
+                    context,
+                    widget.archive,
+                    selection: {'id': subject, 'label': subjectLabel},
+                    year: year,
+                    phase: phase,
+                  ),
+            icon: const Icon(Icons.folder_zip_outlined),
+            label: const Text('Esporta F24 del gruppo'),
+          ),
         if (step > 0)
           OutlinedButton(
             onPressed: busy ? null : () => setState(() => step = 0),
@@ -520,11 +538,14 @@ Future<(Json, Json)> calculateWithMef(
     );
     final scenario = rate['scenario'] as String;
     final category = rate['category'] as String;
-    final unresolved = unresolvedMef(mef, scenario, category);
+    final restriction = unresolvedMefRule(mef, scenario, category);
     final value = rate['local_case'] == null
         ? mefRate(mef, scenario, category)
         : null;
-    if (unresolved != null) rate['mef_condition'] = unresolved;
+    if (restriction != null) {
+      rate['mef_condition'] = restriction['reason'];
+      rate['mef_excerpt'] = restriction['excerpt'];
+    }
     if (mef['town'] is String) rate['comune_name'] = mef['town'];
     final minimum = await archive.municipalityMinimum(key.$1, key.$2);
     if (!already && value != null && minimum != null) {
@@ -543,12 +564,19 @@ Future<(Json, Json)> calculateWithMef(
     rate['mef_status'] = value != null && minimum == null
         ? 'minimum'
         : mef['rates'] != null
-        ? 'interpretation'
+        ? 'partial'
         : mef['status'];
     rate['mef_source'] = mef['source'] ?? mef['index'];
     if (minimum != null) rate['mef_minimum'] = minimum;
-    if (mef['regulation'] case final Json reg)
+    if (mef['regulation'] case final Json reg) {
       rate['regulation_source'] = reg['source'];
+      rate['regulation_status'] = reg['verified_for_year'] == key.$1
+          ? 'usable'
+          : reg['status'];
+      if (reg['ocr_proposal'] case {'excerpt': final String excerpt}) {
+        rate['regulation_excerpt'] = excerpt;
+      }
+    }
     if (value != null && minimum == null) rate['mef_rate'] = value;
     break;
   }
@@ -706,6 +734,14 @@ class _ManualRateState extends State<ManualRate> {
                 'Verifica quale riga si applica al tuo immobile.',
               ),
             ),
+          if (widget.proposal?['mef_excerpt'] case final String excerpt)
+            SelectableText(excerpt),
+          if (widget.proposal?['regulation_status'] case final String status)
+            Text('Regolamento · ${mefMessages[status] ?? status}'),
+          if (widget.proposal?['regulation_excerpt'] case final String passage)
+            SelectableText(
+              'Passaggio rilevato con OCR, da verificare sul PDF\n$passage',
+            ),
           if (localCase.isNotEmpty && widget.proposal != null) Text(localCase),
           if (conditions.isNotEmpty)
             Text(conditions.map((k) => fiscalFacts[k] ?? k).join(' · ')),
@@ -720,6 +756,12 @@ class _ManualRateState extends State<ManualRate> {
               onPressed: () => openSource(regulationSource),
               icon: const Icon(Icons.description_outlined),
               label: const Text('Apri il regolamento'),
+            ),
+          if (widget.proposal?['mef_status'] != null)
+            TextButton.icon(
+              onPressed: busy ? null : refreshMef,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Aggiorna i documenti MEF'),
             ),
           if (officialRate case final int value)
             Text('Aliquota ufficiale ${percent(value)}%')
@@ -847,6 +889,23 @@ class _ManualRateState extends State<ManualRate> {
     message,
     style: TextStyle(color: Theme.of(context).colorScheme.error),
   );
+
+  Future<void> refreshMef() async {
+    setState(() => busy = true);
+    try {
+      await widget.archive.mef.acquire(
+        year,
+        comune!['code'] as String,
+        DateTime.now(),
+        refresh: true,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) await showProblem(context, error);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   Future<void> choose() async {
     final selected = await chooseComune(context, widget.archive);
@@ -1204,6 +1263,11 @@ class _HistoryState extends State<History> {
   Widget build(BuildContext context) => PageBody(
     title: 'Storico',
     caption: 'Riapri i calcoli e registra ciò che hai pagato.',
+    action: OutlinedButton.icon(
+      onPressed: () => openBatchF24(context, widget.archive),
+      icon: const Icon(Icons.folder_zip_outlined),
+      label: const Text('Esporta F24 per gruppo'),
+    ),
     child: FutureBuilder(
       future: widget.archive.history(),
       builder: (context, snapshot) {
@@ -1247,6 +1311,8 @@ class CalculationDetail extends StatefulWidget {
 
 class _CalculationDetailState extends State<CalculationDetail> {
   late final result = jsonDecode(widget.calc['result'] as String) as Json;
+  late final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
+  late final report = CalculationReport(result, snapshot);
   late final rows = (result['rows'] as List).cast<Json>();
   late final f24Rows = rows.where((r) => r['payment_line'] == true).toList();
   bool get saldo => result['operation'] == 'saldo';
@@ -1261,6 +1327,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
   bool busy = false;
   bool registered = false;
   bool verified = false;
+  late bool unpaid = widget.calc['unpaid_confirmed'] != null;
 
   @override
   void initState() {
@@ -1411,6 +1478,16 @@ class _CalculationDetailState extends State<CalculationDetail> {
                   ),
                 const SizedBox(height: 8),
                 Text('Totale a debito ${euro(payable)}'),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Confermo che questo F24 è ancora da pagare',
+                  ),
+                  value: unpaid,
+                  onChanged: busy
+                      ? null
+                      : (value) => confirmUnpaid(value == true),
+                ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -1424,6 +1501,11 @@ class _CalculationDetailState extends State<CalculationDetail> {
                       onPressed: busy ? null : officialDocument,
                       icon: const Icon(Icons.picture_as_pdf_outlined),
                       label: const Text('PDF F24 ufficiale'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : telematicDocument,
+                      icon: const Icon(Icons.file_upload_outlined),
+                      label: const Text('Esporta F24A0'),
                     ),
                   ],
                 ),
@@ -1445,15 +1527,18 @@ class _CalculationDetailState extends State<CalculationDetail> {
             ),
           const SizedBox(height: 12),
           ExpansionTile(
-            title: const Text('Come è stato calcolato?'),
+            title: const Text('Dettaglio per immobile'),
             children: [
-              for (final t in result['trace'] as List)
-                ListTile(
-                  title: Text('${t['months']} mesi · ${t['rule']}'),
-                  subtitle: SelectableText(
-                    '${t['source']}\n${t['rate_source'] ?? ''}',
-                  ),
+              if (!report.complete) const Text(CalculationReport.legacyNotice),
+              for (final item in report.properties) reportTile(item),
+              const ListTile(
+                title: Text('Liquidazione per Comune e tributo'),
+                subtitle: Text(
+                  'Detrazioni, soglia, arrotondamenti e versamenti sono esposti sui righi cui si applicano.',
                 ),
+              ),
+              for (final item in report.settlements) reportTile(item),
+              ListTile(title: Text(report.total)),
             ],
           ),
           FutureBuilder(
@@ -1473,7 +1558,13 @@ class _CalculationDetailState extends State<CalculationDetail> {
                       }),
                       subtitle: Text(doc['created'] as String),
                       trailing: const Icon(Icons.download_outlined),
-                      onTap: () => exportPdf(doc['pdf'], doc['kind'] as String),
+                      onTap: () => exportPdf(
+                        doc['pdf'],
+                        documentName(
+                          doc['kind'] as String,
+                          snapshot['identity'] as Json,
+                        ),
+                      ),
                     ),
                 ],
               );
@@ -1488,7 +1579,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
           FilledButton.icon(
             onPressed: busy ? null : () => document(false),
             icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: const Text('Prospetto PDF'),
+            label: const Text('Esporta dettaglio del calcolo'),
           ),
           if ((result['remaining_cents'] as int) > 0)
             OutlinedButton(
@@ -1504,6 +1595,45 @@ class _CalculationDetailState extends State<CalculationDetail> {
       ),
     ),
   );
+
+  Widget reportTile(ReportSection item) => ExpansionTile(
+    title: Text(item.title),
+    subtitle: item.summary.isEmpty ? null : Text(item.summary),
+    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final detail in item.details)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: SelectableText(detail),
+        ),
+    ],
+  );
+
+  String documentName(String kind, Json person) => exportName(
+    switch (kind) {
+      'f24_official' => 'F24',
+      'f24_preview' => 'Anteprima_F24',
+      _ => 'Dettaglio_IMU',
+    },
+    personFileLabel(person),
+    result['year'] as int,
+    result['operation'] as String?,
+    'pdf',
+  );
+
+  Future<void> confirmUnpaid(bool value) async {
+    try {
+      if (value && !await f24IsCurrent()) {
+        throw StateError(
+          'Aggiorna il calcolo prima di confermare lo stato del pagamento.',
+        );
+      }
+      await widget.archive.setF24Unpaid(widget.calc['id'] as String, value);
+      if (mounted) setState(() => unpaid = value);
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    }
+  }
 
   Future<void> changeAdvanceMode() async {
     var choice = advanceMode ?? 'actual';
@@ -1677,9 +1807,10 @@ class _CalculationDetailState extends State<CalculationDetail> {
       var person = (await widget.archive.people()).singleWhere(
         (p) => p['id'] == widget.calc['persona'],
       );
+      final qr = await widget.archive.f24QrEnabled();
       Uint8List? bytes;
       try {
-        bytes = await officialF24([(result, person)]);
+        bytes = await officialF24([(result, person)], qr: qr);
       } on StateError catch (problem) {
         if (!mounted) return;
         final amended = await showDialog<bool>(
@@ -1710,7 +1841,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
         person = (await widget.archive.people()).singleWhere(
           (p) => p['id'] == widget.calc['persona'],
         );
-        bytes = await officialF24([(result, person)]);
+        bytes = await officialF24([(result, person)], qr: qr);
       }
       if (!await f24IsCurrent())
         throw StateError('Il calcolo è cambiato. Aggiorna il saldo.');
@@ -1720,8 +1851,36 @@ class _CalculationDetailState extends State<CalculationDetail> {
         officialF24Version,
         bytes,
       );
-      await exportPdf(bytes, 'f24-${result['year']}-${result['operation']}');
+      await exportPdf(bytes, documentName('f24_official', person));
       if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) await showProblem(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> telematicDocument() async {
+    setState(() => busy = true);
+    try {
+      if (!await f24IsCurrent())
+        throw StateError('Aggiorna il calcolo prima di esportare il file.');
+      final id = widget.calc['persona'] as String;
+      final person = (await widget.archive.people()).singleWhere(
+        (p) => p['id'] == id,
+      );
+      final accounts = (await widget.archive.bankAccounts(
+        id,
+      )).where((a) => (a['iban'] as String).startsWith('IT')).toList();
+      if (!mounted) return;
+      await saveTelematicF24(
+        context,
+        result,
+        person,
+        DateTime.parse(result['as_of'] as String),
+        accounts: accounts,
+        isCurrent: f24IsCurrent,
+      );
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {
@@ -1732,15 +1891,10 @@ class _CalculationDetailState extends State<CalculationDetail> {
   Future<void> document(bool preview) async {
     setState(() => busy = true);
     try {
-      final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
       final who = snapshot['identity'] as Json;
       final bytes = preview
           ? await f24Preview(result, who)
-          : await analytical(
-              result,
-              who,
-              (snapshot['assets'] as List).cast<Json>(),
-            );
+          : await analytical(result, snapshot);
       final kind = preview ? 'f24_preview' : 'prospetto';
       await widget.archive.saveDocument(
         widget.calc['id'] as String,
@@ -1748,7 +1902,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
         preview ? f24Version : '1',
         bytes,
       );
-      await exportPdf(bytes, kind);
+      await exportPdf(bytes, documentName(kind, who));
     } catch (e) {
       if (mounted) await showProblem(context, e);
     } finally {

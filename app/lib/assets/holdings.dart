@@ -654,6 +654,7 @@ class HoldingWizard extends StatefulWidget {
     this.asset,
     this.previous,
     this.draft,
+    this.draftKey = 'holding',
     this.entryStep,
     this.taxYear,
     this.eventQuestion = false,
@@ -662,6 +663,7 @@ class HoldingWizard extends StatefulWidget {
   final Json? asset;
   final Json? previous;
   final Json? draft;
+  final String draftKey;
   final int? entryStep;
   final int? taxYear;
   final bool eventQuestion;
@@ -1446,7 +1448,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
         'edit_index': editIndex,
         'reuse': reuse,
         'step': step,
-      });
+      }, key: widget.draftKey);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) await showProblem(context, e);
@@ -1526,7 +1528,8 @@ class _HoldingWizardState extends State<HoldingWizard> {
               item.key: item.value,
         },
       );
-      if (widget.asset == null) await widget.archive.clearDraft();
+      if (widget.asset == null)
+        await widget.archive.clearDraft(key: widget.draftKey);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) await showProblem(context, e);

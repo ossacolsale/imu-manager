@@ -14,6 +14,7 @@ import '../imu/mef.dart';
 import '../imu/mef_parser.dart';
 import '../assets/shares.dart';
 import '../people/fiscal_code.dart';
+import '../people/iban.dart';
 
 String newId() => const Uuid().v4();
 String stamp() => DateTime.now().toUtc().toIso8601String();
@@ -73,8 +74,14 @@ class _PrivateDb extends _Db {
   _PrivateDb(QueryExecutor executor)
     : super(
         executor,
-        [..._privateSchema, ..._privateUpgrade, ..._privateV3, ..._privateV4],
-        upgrades: [_privateUpgrade, _privateV3, _privateV4],
+        [
+          ..._privateSchema,
+          ..._privateUpgrade,
+          ..._privateV3,
+          ..._privateV4,
+          ..._privateV5,
+        ],
+        upgrades: [_privateUpgrade, _privateV3, _privateV4, _privateV5],
       );
 }
 
@@ -149,6 +156,21 @@ const _privateV4 = [
       'gruppo TEXT NOT NULL REFERENCES gruppo ON DELETE CASCADE, PRIMARY KEY(persona,gruppo))',
 ];
 
+const _privateV5 = [
+  'CREATE TABLE f24_da_pagare (calcolo TEXT PRIMARY KEY REFERENCES calcolo, confermato TEXT NOT NULL)',
+  'CREATE TABLE conto (id TEXT PRIMARY KEY, label TEXT, iban TEXT NOT NULL UNIQUE, '
+      'revision INTEGER NOT NULL DEFAULT 1)',
+  'CREATE TABLE conto_titolare (conto TEXT NOT NULL REFERENCES conto ON DELETE CASCADE, '
+      'persona TEXT NOT NULL REFERENCES persona, PRIMARY KEY(conto,persona))',
+  'CREATE TABLE conto_preferito (persona TEXT PRIMARY KEY, conto TEXT NOT NULL, '
+      'FOREIGN KEY(conto,persona) REFERENCES conto_titolare(conto,persona) ON DELETE CASCADE)',
+  'CREATE TABLE preferenza_locale (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))',
+  'CREATE TABLE ravvedimento_da_pagare (persona TEXT NOT NULL REFERENCES persona, '
+      'year INTEGER NOT NULL, comune TEXT NOT NULL, tributo TEXT NOT NULL, phase TEXT NOT NULL, '
+      'request TEXT NOT NULL, result TEXT NOT NULL, '
+      'PRIMARY KEY(persona,year,comune,tributo,phase))',
+];
+
 const cadastralExtras = ['quality', 'class', 'agrarian_cents', 'surface_m2'];
 
 const _publicSchema = [
@@ -160,21 +182,9 @@ const _publicSchema = [
 ];
 
 class Archive {
-  Archive._(
-    this.root,
-    this.location,
-    this._private,
-    this._public,
-    this.bundle,
-    this.regulationCopies,
-  );
+  Archive._(this.root, this.location, this._private, this._public, this.bundle);
   final Directory root;
-  final Json regulationCopies;
-  late final mef = MefRates(
-    location,
-    legacy: root,
-    regulationCopies: regulationCopies,
-  );
+  late final mef = MefRates(location, legacy: root);
   final Directory location;
   final _Db _private;
   final _Db _public;
@@ -271,10 +281,6 @@ class Archive {
         private,
         public,
         jsonDecode(bundleText) as Json,
-        jsonDecode(
-              await rootBundle.loadString('assets/mef-regulation-copies.json'),
-            )
-            as Json,
       );
     } catch (_) {
       await public.close();
@@ -345,6 +351,105 @@ class Archive {
 
   Future<List<Json>> groups() =>
       _private.rows('SELECT * FROM gruppo ORDER BY label');
+
+  Future<List<Json>> bankAccounts(String persona) async {
+    final accounts = await _private.rows(
+      '''
+      SELECT c.*,cp.conto IS NOT NULL AS preferred FROM conto c
+      JOIN conto_titolare t ON t.conto=c.id AND t.persona=?
+      LEFT JOIN conto_preferito cp ON cp.conto=c.id AND cp.persona=t.persona
+      ORDER BY preferred DESC,c.label,c.iban
+    ''',
+      [persona],
+    );
+    for (final account in accounts) {
+      account['holders'] = [
+        for (final row in await _private.rows(
+          'SELECT persona FROM conto_titolare WHERE conto=?',
+          [account['id'] as String],
+        ))
+          row['persona'] as String,
+      ];
+    }
+    return accounts;
+  }
+
+  Future<void> saveBankAccount(
+    Json? account,
+    String? label,
+    String raw,
+    Set<String> holders,
+  ) => _private.transaction(() async {
+    final iban = normalizedIban(raw);
+    if (!validIban(iban))
+      throw StateError(
+        'Controlla la struttura e il codice di controllo dell’IBAN.',
+      );
+    if (holders.isEmpty) throw StateError('Seleziona almeno un titolare.');
+    final id = account?['id'] as String? ?? newId();
+    if ((await _private.rows('SELECT id FROM conto WHERE iban=? AND id<>?', [
+      iban,
+      id,
+    ])).isNotEmpty) {
+      throw StateError(
+        'L’IBAN è già registrato. Apri il conto dalla scheda di un titolare per modificare le associazioni.',
+      );
+    }
+    if (account == null) {
+      await _private.customStatement(
+        'INSERT INTO conto(id,label,iban) VALUES (?,?,?)',
+        [id, label, iban],
+      );
+    } else {
+      final changed = await _private.customUpdate(
+        'UPDATE conto SET label=?,iban=?,revision=revision+1 WHERE id=? AND revision=?',
+        variables: [
+          Variable(label),
+          Variable(iban),
+          Variable(id),
+          Variable(account['revision'] as int),
+        ],
+      );
+      if (changed != 1)
+        throw StateError('Il conto è cambiato. Riapri la scheda.');
+    }
+    for (final row in await _private.rows(
+      'SELECT persona FROM conto_titolare WHERE conto=?',
+      [id],
+    )) {
+      if (!holders.contains(row['persona'])) {
+        await _private.customStatement(
+          'DELETE FROM conto_titolare WHERE conto=? AND persona=?',
+          [id, row['persona']],
+        );
+      }
+    }
+    for (final holder in holders) {
+      await _private.customStatement(
+        'INSERT INTO conto_titolare VALUES (?,?) ON CONFLICT DO NOTHING',
+        [id, holder],
+      );
+    }
+  });
+
+  Future<void> preferBankAccount(
+    String persona,
+    String account,
+  ) => _private.customStatement(
+    'INSERT INTO conto_preferito VALUES (?,?) ON CONFLICT(persona) DO UPDATE SET conto=excluded.conto',
+    [persona, account],
+  );
+
+  Future<bool> f24QrEnabled() async =>
+      (await _private.rows(
+        "SELECT enabled FROM preferenza_locale WHERE id='f24_qr'",
+      )).firstOrNull?['enabled'] ==
+      1;
+
+  Future<void> setF24QrEnabled(bool enabled) => _private.customStatement(
+    "INSERT INTO preferenza_locale VALUES ('f24_qr',?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled",
+    [enabled ? 1 : 0],
+  );
 
   Future<void> changeGroup(String? id, String? label) async {
     if (label == null && id != null) {
@@ -669,15 +774,20 @@ class Archive {
     });
   }
 
-  Future<List<Json>> titles(String asset) async {
+  Future<List<Json>> titles(String asset) => _titles('t.bene', asset);
+
+  Future<List<Json>> titlesForPerson(String persona) =>
+      _titles('t.persona', persona);
+
+  Future<List<Json>> _titles(String field, String id) async {
     final rows = await _private.rows(
       '''
     SELECT t.*, p.first,p.last,f.usage,f.confirmed,f.changed,f.details,f.main_home
     FROM titolo t JOIN persona p ON p.id=t.persona
       JOIN fatto_imu f ON t.id=f.titolo
-    WHERE t.bene=? AND t.tombstone=0 AND t.superseded IS NULL ORDER BY t.valid_from,p.last
+    WHERE $field=? AND t.tombstone=0 AND t.superseded IS NULL ORDER BY t.valid_from,p.last
   ''',
-      [asset],
+      [id],
     );
     for (final row in rows)
       row.addAll(jsonDecode(row.remove('details') as String) as Json);
@@ -1187,7 +1297,8 @@ class Archive {
   Future<Json?> municipalityMinimum(int year, String comune) async {
     final acquired = await mef.cached(year, comune);
     if (acquired?['regulation'] case final Json regulation
-        when regulation['minimum_cents'] is int)
+        when regulation['minimum_cents'] is int &&
+            regulation['verified_for_year'] == year)
       return regulation;
     final entries = await _private.rows(
       'SELECT DISTINCT minimum_cents,inclusive,defer_advance FROM aliquota_locale WHERE year=? AND comune=? AND tombstone=0',
@@ -1212,25 +1323,26 @@ class Archive {
     };
   }
 
-  Future<void> saveDraft(Json draft) => _private.customStatement(
-    '''
-    INSERT INTO bozza (id,payload,created,updated) VALUES ('holding',?,?,?)
+  Future<void> saveDraft(Json draft, {String key = 'holding'}) =>
+      _private.customStatement(
+        '''
+    INSERT INTO bozza (id,payload,created,updated) VALUES (?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated,revision=revision+1
   ''',
-    [jsonEncode(draft), stamp(), stamp()],
-  );
+        [key, jsonEncode(draft), stamp(), stamp()],
+      );
 
-  Future<Json?> draft() async {
-    final rows = await _private.rows(
-      "SELECT payload FROM bozza WHERE id='holding'",
-    );
+  Future<Json?> draft({String key = 'holding'}) async {
+    final rows = await _private.rows('SELECT payload FROM bozza WHERE id=?', [
+      key,
+    ]);
     return rows.isEmpty
         ? null
         : jsonDecode(rows.single['payload'] as String) as Json;
   }
 
-  Future<void> clearDraft() =>
-      _private.customStatement("DELETE FROM bozza WHERE id='holding'");
+  Future<void> clearDraft({String key = 'holding'}) =>
+      _private.customStatement('DELETE FROM bozza WHERE id=?', [key]);
 
   Future<Json> assemble(
     String persona,
@@ -1405,6 +1517,7 @@ class Archive {
         final data = await mef.cached(y, code);
         final rates = data?['rates'] as Json?;
         if (rates == null ||
+            data?['parser_version'] != mefParserVersion ||
             (bundle['rates'] as List).any(
               (r) => r['comune'] == code && r['year'] == y,
             ))
@@ -1522,15 +1635,27 @@ class Archive {
     late String snapshot;
     await _private.transaction(() async {
       final identity = (await _private.rows(
-        'SELECT first,last FROM persona WHERE id=?',
+        "SELECT first,last,cf,born,sex,birth_place,birth_province,json_extract(details,'\$.birth_code') AS birth_code FROM persona WHERE id=?",
         [who],
       )).single;
       final assets = await _private.rows('SELECT id,label FROM bene');
       final ids = (request['assets'] as List).map((a) => a['id']).toSet();
+      final municipalities = <String, String>{};
+      for (final code
+          in (request['assets'] as List)
+              .map((a) => a['comune'] as String)
+              .toSet()) {
+        final names = await comuni(code, at: '$year-12-31');
+        municipalities[code] =
+            (names.where((r) => r['code'] == code).firstOrNull?['name']
+                as String?) ??
+            code;
+      }
       snapshot = jsonEncode({
         'input': request,
         'identity': identity,
         'assets': assets.where((a) => ids.contains(a['id'])).toList(),
+        'municipalities': municipalities,
       });
       final matches = await _private.rows(
         'SELECT id FROM calcolo WHERE persona=? AND year=? AND phase=? ORDER BY created DESC LIMIT 1',
@@ -1560,9 +1685,19 @@ class Archive {
   }
 
   Future<List<Json>> history() => _private.rows('''
-    SELECT c.*,p.first,p.last FROM calcolo c JOIN persona p ON p.id=c.persona
+    SELECT c.*,p.first,p.last,f.confermato AS unpaid_confirmed FROM calcolo c
+    JOIN persona p ON p.id=c.persona LEFT JOIN f24_da_pagare f ON f.calcolo=c.id
     ORDER BY c.created DESC,c.id
   ''');
+
+  Future<void> setF24Unpaid(String calculation, bool confirmed) => confirmed
+      ? _private.customStatement(
+          'INSERT INTO f24_da_pagare VALUES (?,?) ON CONFLICT(calcolo) DO UPDATE SET confermato=excluded.confermato',
+          [calculation, stamp()],
+        )
+      : _private.customStatement('DELETE FROM f24_da_pagare WHERE calcolo=?', [
+          calculation,
+        ]);
 
   Future<void> saveDocument(
     String calc,
@@ -1749,6 +1884,38 @@ class Archive {
     });
   }
 
+  Future<void> flagRavvedimento(String persona, Json input, Json result) =>
+      _private.transaction(() async {
+        final fresh = await previewRavvedimento(persona, input);
+        if (fresh['status'] != 'ok' ||
+            ((fresh['rows'] as List?)?.isEmpty ?? true) ||
+            jsonEncode(fresh) != jsonEncode(result) ||
+            (input['date'] as String).compareTo(civil(DateTime.now())) < 0) {
+          throw StateError('Aggiorna il ravvedimento e la data di versamento.');
+        }
+        await _private.customStatement(
+          '''INSERT INTO ravvedimento_da_pagare VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(persona,year,comune,tributo,phase) DO UPDATE SET request=excluded.request,result=excluded.result''',
+          [
+            persona,
+            input['year'],
+            input['comune'],
+            input['tributo'],
+            input['phase'],
+            jsonEncode(input),
+            jsonEncode(result),
+          ],
+        );
+      });
+
+  Future<List<Json>> pendingRavvedimenti(
+    String persona,
+    int year,
+  ) => _private.rows(
+    'SELECT * FROM ravvedimento_da_pagare WHERE persona=? AND year=? ORDER BY comune,tributo,phase',
+    [persona, year],
+  );
+
   Future<void> registerRavvedimento(
     String persona,
     Json input,
@@ -1783,7 +1950,7 @@ class Archive {
       final version = db.select('PRAGMA user_version').single.values.single;
       if (db.select('PRAGMA integrity_check').single.values.single != 'ok' ||
           db.select('PRAGMA foreign_key_check').isNotEmpty ||
-          (privateDb ? ![1, 2, 3, 4].contains(version) : version != 1)) {
+          (privateDb ? ![1, 2, 3, 4, 5].contains(version) : version != 1)) {
         throw StateError('Archivio SQLite non compatibile o danneggiato.');
       }
       if (privateDb) {
@@ -1795,7 +1962,8 @@ class Archive {
             ..._privateSchema,
             if (version is int && version >= 2) ..._privateUpgrade,
             if (version is int && version >= 3) ..._privateV3,
-            if (version == 4) ..._privateV4,
+            if (version is int && version >= 4) ..._privateV4,
+            if (version == 5) ..._privateV5,
           ])
             reference.execute(ddl);
           String structure(sqlite.Database connection) => jsonEncode(

@@ -82,7 +82,9 @@ jobs:
           LD_LIBRARY_PATH="$bundle/lib" ldd "$bundle/imu_manager" "$bundle"/lib/*.so | tee "$RUNNER_TEMP/imu-ldd"
           ! grep -F 'not found' "$RUNNER_TEMP/imu-ldd"
           nm -D "$bundle/lib/libimu_ffi.so" | grep -w imu_call_v1
+          nm -D "$bundle/lib/libimu_ffi.so" | grep -w imu_f24a0_v1
           cp tools/release-linux.txt "$bundle/AVVIO.txt"
+          cp -r docs/F24-ATTRIBUTION.md docs/licenses "$bundle/"
           tar -czf imu-manager-linux-x64.tar.gz -C "$bundle" .
           sha256sum imu-manager-linux-x64.tar.gz > imu-manager-linux-x64.tar.gz.sha256
       - name: Pubblica asset Linux
@@ -134,6 +136,8 @@ jobs:
           if ($program.HasExited) { throw "Avvio terminato: $($program.ExitCode)" }
           Stop-Process -Id $program.Id
           Copy-Item tools/release-windows.txt "$bundle/AVVIO.txt"
+          Copy-Item docs/F24-ATTRIBUTION.md $bundle
+          Copy-Item docs/licenses $bundle -Recurse
           Compress-Archive -Path "$bundle/*" -DestinationPath imu-manager-windows-x64.zip
           $sum = (Get-FileHash imu-manager-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sum  imu-manager-windows-x64.zip" | Set-Content -Encoding ascii imu-manager-windows-x64.zip.sha256

@@ -39,7 +39,7 @@ Il backup completo include la cache pubblica MEF e gli snapshot dello storico. R
 - Efficacia delle pubblicazioni. [MEF, saldo 2025](https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale/Indicazioni-versamento-seconda-rata-IMU-2025.pdf) · [MEF, saldo 2026](https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale/Indicazioni-versamento-seconda-rata-IMU-2026.pdf) · [Comune di Palermo, IMU e soglia](https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155)
 - Ravvedimento. [Comune di Milano, sanzioni e interessi](https://www.comune.milano.it/documents/20118/914204/Imu%2BRavvedimento%2BOperoso.pdf/b3457b37-1339-9dc9-dcdc-6e78f1d1993c) · [D.Lgs. 147/2026, art. 12](https://www.gazzettaufficiale.it/eli/id/2026/09/04/26A04701/sg) · [Tasso legale 2025](https://www.gazzettaufficiale.it/eli/id/2024/12/16/24A06721/sg) · [Tasso legale 2026](https://www.gazzettaufficiale.it/eli/id/2025/12/13/25A06705/sg) · [Agenzia delle Entrate, risoluzione 35/E](https://def.finanze.it/DocTribFrontend/getPrassiDetail.do?id=+3396BF4E-33EC-431F-9BA9-29824A6AC91A)
 
-La cache pubblica conserva indici, documenti originali, digest, date e provenienze distinte per aliquota e soglia. Rilegge offline i prospetti già acquisiti con il parser aggiornato. Se il regolamento ufficiale è una scansione, usa una copia testuale ufficiale associata al digest dell’originale, quando disponibile. Le richieste al MEF contengono esclusivamente codice catastale e anno. Sono rinviati i pacchetti indipendenti firmati.
+La cache pubblica conserva indici, documenti originali, digest e date con provenienze distinte per aliquota e soglia. Il controllo della soglia parte dall’anno richiesto e consulta in ordine gli indici MEF delle annualità precedenti. Il parser verifica le fattispecie ordinarie e le differenziazioni per categorie esplicite. Le condizioni o le modifiche ambigue richiedono un’integrazione documentata. Per i PDF scansionati si controlla l’eventuale delibera allegata e, quando disponibile, si può leggere la scansione con OCR locale per proporre un passaggio da confermare. Le richieste al MEF contengono esclusivamente codice catastale e anno.
 
 ## Verifiche mirate
 
@@ -55,3 +55,32 @@ Per la v0.4.1 sono stati acquisiti i prospetti di Acireale A028 per il 2025 e il
 Le verifiche v0.4.1 includono saldo con acconto assunto regolare, registrato, omesso, parziale, tardivo o eccedente. Sul bundle Linux e nel flusso grafico sono stati verificati l’avvio con SQLite, la rilettura della cache precedente, il blocco di una fattispecie incerta, l’inserimento manuale e la produzione di un F24 di solo saldo da 445 euro nei dati sintetici di Acireale.
 
 Il modello vettoriale originale incluso ha digest SHA-256 `54d19bde466846da94579ef7bf7609e20f70146401e9fc3df324861461146167`.
+
+
+## Verifiche della v0.5.0
+
+### Campagna MEF 2026
+
+Il 13 dicembre 2026 l’acquisitore è partito da una directory temporanea vuota. I 20 indici comunali sono stati individuati. Sono stati scaricati e interpretati 19 prospetti efficaci, di cui cinque del 2026 e quattordici del 2025, applicabili in continuità in assenza del prospetto 2026. A Civita i metadati delle aliquote richiedono verifica. Sono stati confrontati con la resa impaginata dei PDF tutti i 109 valori ordinari interpretati. Quattro prospetti contenevano differenziazioni per categoria traducibili in 34 combinazioni categoria e fattispecie. Le altre condizioni differenziate, le esenzioni e le assimilazioni con requisiti da verificare possono richiedere intervento manuale.
+
+Sono stati scaricati 16 regolamenti o allegati regolamentari. Sei soglie sono state estratte e confrontate con il testo originale. A Civita, Firenze, Roma e Venezia il limite inclusivo è €12, a Cuneo è €2, a Pisa il limite esclusivo è €5. Negli altri 14 casi la soglia è rimasta da verificare. Le cause includono scansioni, atti pubblicati come modifiche e clausole o struttura PDF ambigue. La disponibilità di aliquote ordinarie e soglia non dimostra l’applicabilità automatica di ogni fattispecie.
+
+| Campione | Comuni |
+|---|---|
+| Sviluppo | Roma, Napoli, Genova, Bologna, Bari, Firenze, Verona, Bergamo, Cagliari, Perugia, Cuneo, San Gimignano, Sambuca di Sicilia, Civita |
+| Verifica finale delle aliquote | Venezia, Pisa, Trapani, Ponte di Legno, Sant’Agata de’ Goti, Orvieto |
+| Regressioni | Acireale e Palermo da cache, Milano e Torino nei vettori fiscali |
+
+Per ripetere l’acquisizione su Linux, dalla radice dopo `./imu build` eseguire:
+
+```sh
+IMU_LIBRARY="$PWD/target/release/libimu_ffi.so" dart --packages=app/.dart_tool/package_config.json   tools/mef_check.dart 2026 H501 F839 D969 A944 A662 D612 L781 A794 B354 G478   D205 H875 H743 C763 L736 G702 L331 G844 I197 G148
+```
+
+### Riconciliazione e documenti
+
+I vettori sintetici verificano il saldo ordinario di €479 e un saldo di €1.063 con detrazione, quota Stato/Comune e cinque righi. Il test di migrazione verifica il passaggio da schema 4 a 5, il rapporto tra conto e cointestatari, la preferenza QR e il ripristino del backup. Sono state renderizzate entrambe le copie definitive e provvisorie, deleghe multiple e importi a sette cifre.
+
+Il controllo **F24A0 7.5.1 dell’11 dicembre 2026**, SHA-256 `76a3d3134734a59a5d6b887be4bd87572cdaebf45a3ca732672a89daa8752795`, ha dato esito positivo su quattro file dell’app. I campioni coprono saldo ordinario, cinque righi ripartiti in due deleghe con detrazione e quota Stato/Comune, IBAN italiano sintetico di banca convenzionata e ravvedimento. Sul ravvedimento il controllo ha segnalato la data storica del campione. Un IBAN formalmente corretto di banca non convenzionata è stato respinto. La prova è stata eseguita in Linux con i due argomenti per il solo diagnostico, usando `CtrlFile` e `MakeDgn`. [Indice dei controlli AdE](https://jws.agenziaentrate.it/telematicoControlliAssoSoftware/indice.json) · [Procedura F24Q](https://github.com/ossacolsale/F24Q/blob/a44d7b44aa31662003ddeaeab02a1562134b3d01/docs/official-validation.md)
+
+La lettura ottica ZXing e il decoder JavaScript di F24Q hanno confermato il contenuto dell’allegato F24Q2 per il campione a cinque righi. Il confronto verifica anagrafica, righe, detrazione e totale. La preparazione e la trasmissione effettive rimangono a carico del contribuente in File Internet.

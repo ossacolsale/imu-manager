@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../assets/holdings.dart';
+import '../assets/shares.dart';
 import '../imu/civil_input.dart';
 import '../imu/presentation.dart';
 import '../native/engine.dart';
+import '../reports/batch_f24.dart';
 import '../storage/db.dart';
 import 'picker.dart';
+import 'bank_accounts.dart';
 
 class People extends StatefulWidget {
   const People(this.archive, {super.key});
@@ -17,6 +20,7 @@ class People extends StatefulWidget {
 class _PeopleState extends State<People> {
   late Future<List<Json>> rows = widget.archive.people();
   String query = '';
+  bool grouped = true;
   @override
   Widget build(BuildContext context) => PageBody(
     title: 'Persone',
@@ -34,6 +38,11 @@ class _PeopleState extends State<People> {
           icon: const Icon(Icons.group_outlined),
           label: const Text('Gestisci gruppi'),
         ),
+        OutlinedButton.icon(
+          onPressed: () => openBatchF24(context, widget.archive),
+          icon: const Icon(Icons.folder_zip_outlined),
+          label: const Text('Esporta F24 per gruppo'),
+        ),
       ],
     ),
     child: Panel(
@@ -41,6 +50,12 @@ class _PeopleState extends State<People> {
         input(
           'Cerca per nome, codice fiscale o gruppo',
           set: (v) => setState(() => query = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Raggruppa per appartenenza'),
+          value: grouped,
+          onChanged: (value) => setState(() => grouped = value),
         ),
         FutureBuilder(
           future: rows,
@@ -51,19 +66,65 @@ class _PeopleState extends State<People> {
             final found = snapshot.data!
                 .where((p) => matchesPerson(p, query))
                 .toList();
+            final sections = <String, (String, List<Json>)>{};
+            for (final person in found) {
+              final memberships = personGroups(person);
+              if (!grouped || memberships.isEmpty) {
+                (sections[''] ??= ('Senza gruppo', <Json>[])).$2.add(person);
+              } else {
+                for (final group in memberships) {
+                  (sections[group['id'] as String] ??= (
+                    group['label'] as String,
+                    <Json>[],
+                  )).$2.add(person);
+                }
+              }
+            }
+            final entries = sections.entries.toList()
+              ..sort((a, b) {
+                if (a.key.isEmpty) return 1;
+                if (b.key.isEmpty) return -1;
+                return a.value.$1.toLowerCase().compareTo(
+                  b.value.$1.toLowerCase(),
+                );
+              });
             return Column(
               children: [
                 if (found.isEmpty)
                   const ListTile(title: Text('Nessuna persona trovata.')),
-                for (final p in found)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.person_outline),
-                    title: Text(personName(p)),
-                    subtitle: Text(personSubtitle(p)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => edit(p),
-                  ),
+                for (final entry in entries) ...[
+                  if (grouped)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        entry.value.$1,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      trailing: entry.key.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Esporta F24 di ${entry.value.$1}',
+                              icon: const Icon(Icons.folder_zip_outlined),
+                              onPressed: () => openBatchF24(
+                                context,
+                                widget.archive,
+                                selection: {
+                                  'id': 'group:${entry.key}',
+                                  'label': entry.value.$1,
+                                },
+                              ),
+                            ),
+                    ),
+                  for (final p in entry.value.$2)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.person_outline),
+                      title: Text(personName(p)),
+                      subtitle: Text(personSubtitle(p)),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => view(p),
+                    ),
+                ],
               ],
             );
           },
@@ -71,6 +132,14 @@ class _PeopleState extends State<People> {
       ],
     ),
   );
+
+  Future<void> view(Json person) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => PersonDetail(widget.archive, person)),
+    );
+    if (mounted) setState(() => rows = widget.archive.people());
+  }
 
   Future<void> edit([Json? person]) async {
     final saved = await Navigator.push<bool>(
@@ -94,6 +163,141 @@ class _PeopleState extends State<People> {
       setState(() {
         rows = widget.archive.people();
       });
+  }
+}
+
+class PersonDetail extends StatefulWidget {
+  const PersonDetail(this.archive, this.person, {super.key});
+  final Archive archive;
+  final Json person;
+  @override
+  State<PersonDetail> createState() => _PersonDetailState();
+}
+
+class _PersonDetailState extends State<PersonDetail> {
+  late Json person = widget.person;
+  String get id => person['id'] as String;
+  late Future<List<Json>> holdings = load();
+
+  Future<List<Json>> load() async {
+    final titles = await widget.archive.titlesForPerson(id);
+    return [
+      for (final asset in await widget.archive.properties())
+        if (titles.any((title) => title['bene'] == asset['id']))
+          {
+            ...asset,
+            'titles': titles
+                .where((title) => title['bene'] == asset['id'])
+                .toList(),
+          },
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(personName(person))),
+    body: PageBody(
+      title: 'Immobili e diritti',
+      caption: personSubtitle(person),
+      action: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            icon: const Icon(Icons.add_home_outlined),
+            label: const Text('Aggiungi immobile'),
+            onPressed: addHolding,
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Modifica anagrafica'),
+            onPressed: edit,
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.account_balance_outlined),
+            label: const Text('Conti bancari'),
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => BankAccounts(widget.archive, person),
+              ),
+            ),
+          ),
+        ],
+      ),
+      child: FutureBuilder(
+        future: holdings,
+        builder: (context, snap) {
+          if (snap.hasError) return const Text('Impossibile leggere i titoli.');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          return Panel(
+            children: [
+              if (snap.data!.isEmpty) const Text('Nessun immobile associato.'),
+              for (final asset in snap.data!)
+                ListTile(
+                  title: Text(asset['label'] as String),
+                  subtitle: Text(
+                    (asset['titles'] as List<Json>)
+                        .map(
+                          (t) =>
+                              '${rights[t['right_type']] ?? t['right_type']} · ${Share.of(t).label} · ${startLabel(t)} → '
+                              '${displayDate(t['valid_to'] == null ? null : offsetCivil(t['valid_to'] as String, -1), empty: 'in corso')}',
+                        )
+                        .join('\n'),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => openHolding(asset),
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+
+  Future<void> openHolding(Json asset) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => HoldingDetail(widget.archive, asset)),
+    );
+    if (mounted) setState(() => holdings = load());
+  }
+
+  Future<void> addHolding() async {
+    final key = 'holding:$id';
+    final stored = await widget.archive.draft(key: key);
+    final draft =
+        stored ??
+        {
+          'title': {'persona': id, 'person_label': personName(person)},
+        };
+    if (!mounted) return;
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            HoldingWizard(widget.archive, draft: draft, draftKey: key),
+      ),
+    );
+    if (mounted) setState(() => holdings = load());
+  }
+
+  Future<void> edit() async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PersonEditor(widget.archive, person: person),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    final updated = (await widget.archive.people())
+        .where((p) => p['id'] == id)
+        .firstOrNull;
+    if (!mounted) return;
+    if (updated == null)
+      Navigator.pop(context);
+    else
+      setState(() => person = updated);
   }
 }
 

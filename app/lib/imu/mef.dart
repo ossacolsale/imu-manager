@@ -13,6 +13,7 @@ const _path =
     '/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu';
 const _instructions =
     'https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale';
+const mefParserVersion = 3;
 
 Uri mefIndex(int year, String code) =>
     Uri.https(_host, '$_path/risultato.htm', {'anno': '$year', 'cc': code});
@@ -21,7 +22,11 @@ const mefMessages = {
   'network': 'Il portale MEF non è raggiungibile. Riprova o consulta la fonte.',
   'unavailable': 'Il portale MEF ha risposto con un errore.',
   'interpretation':
-      'Il prospetto richiede una verifica delle condizioni locali.',
+      'Il documento pubblicato richiede una verifica delle condizioni locali.',
+  'partial': 'I documenti MEF sono stati interpretati in parte.',
+  'not_published': 'Il documento non risulta pubblicato per questa annualità.',
+  'usable': 'I dati MEF necessari sono disponibili.',
+  'manual': 'Dati integrati manualmente.',
   'publication_open': 'Il termine di pubblicazione è ancora aperto.',
   'minimum':
       'L’aliquota è disponibile. Verifica la soglia annuale nel regolamento.',
@@ -41,16 +46,12 @@ const _baseRates = {
 };
 
 class MefRates {
-  MefRates(
-    Directory root, {
-    Directory? legacy,
-    this.regulationCopies = const {},
-  }) : directory = Directory(p.join(root.path, 'mef-v1')),
-       legacyDirectory = legacy == null
-           ? null
-           : Directory(p.join(legacy.path, 'mef-v1'));
+  MefRates(Directory root, {Directory? legacy})
+    : directory = Directory(p.join(root.path, 'mef-v1')),
+      legacyDirectory = legacy == null
+          ? null
+          : Directory(p.join(legacy.path, 'mef-v1'));
   final Directory directory;
-  final Json regulationCopies;
   final Directory? legacyDirectory;
   static bool cacheName(String filename) =>
       RegExp(r'^202[56]-[A-Z][0-9]{3}\.json$').hasMatch(filename);
@@ -110,15 +111,18 @@ class MefRates {
           decoded.remove('regulation');
         }
       }
-      if (migrate && decoded['parser_version'] != 2) {
+      if (migrate && decoded['parser_version'] != mefParserVersion) {
         final edition = decoded['effective_year'] as int? ?? year;
         if (edition != year && decoded['status'] == 'carried') {
-          final prior = await cached(edition, code);
-          if (prior != null)
+          final prior = edition == year - 1
+              ? await cached(edition, code)
+              : null;
+          if (prior?['parser_version'] == mefParserVersion &&
+              prior?['rates'] != null)
             return await _save(year, code, {
               ...decoded,
-              ..._rateData(prior),
-              'parser_version': 2,
+              ..._rateData(prior!),
+              'parser_version': mefParserVersion,
             });
         }
         final html = _catalogHtml(decoded);
@@ -135,7 +139,7 @@ class MefRates {
                 ...parsed,
                 'town': indexedName,
                 'status': 'effective',
-                'parser_version': 2,
+                'parser_version': mefParserVersion,
               });
           }
         }
@@ -149,13 +153,21 @@ class MefRates {
   }
 
   /// Only the public municipality code and year are used to make requests.
-  Future<Json> acquire(int year, String code, DateTime today) async {
+  Future<Json> acquire(
+    int year,
+    String code,
+    DateTime today, {
+    bool refresh = false,
+  }) async {
     if (!_valid(year, code)) return {'status': 'interpretation'};
     final local = await cached(year, code);
     final index = mefIndex(year, code);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      if (local != null) {
+      if (local != null &&
+          !refresh &&
+          local['rates'] != null &&
+          local['parser_version'] == mefParserVersion) {
         return await _withRegulation(client, year, code, local);
       }
       final indexBytes = await _download(client, index);
@@ -168,6 +180,7 @@ class MefRates {
         'acquired': DateTime.now().toUtc().toIso8601String(),
         'index_body': base64Encode(indexBytes),
         'index_sha256': sha256.convert(indexBytes).toString(),
+        if (town != null) 'town': town,
       };
       if (town == null || !RegExp('Anno:\\s*$year\\b').hasMatch(html)) {
         return {'status': 'interpretation'};
@@ -177,7 +190,7 @@ class MefRates {
         "Non ci sono prospetti delle aliquote relativi all'anno selezionato.",
       );
       if (matches.length != 1 && !(matches.isEmpty && noDocument)) {
-        return await _save(year, code, {
+        return await _withRegulation(client, year, code, {
           ...metadata,
           'status': 'interpretation',
         });
@@ -187,7 +200,7 @@ class MefRates {
         final fields = matches.single;
         final link = _pdfLink.firstMatch(fields.length < 6 ? '' : fields[5]);
         if (fields.length < 6 || link == null) {
-          return await _save(year, code, {
+          return await _withRegulation(client, year, code, {
             ...metadata,
             'status': 'interpretation',
           });
@@ -212,10 +225,10 @@ class MefRates {
             RegExp(r'ERRATA|AUTOTUTELA|DISSESTO').hasMatch(_notes(fields)) ||
             _date(fields[1]) == null ||
             _date(fields[2]) == null) {
-          return await _save(year, code, {
+          return await _withRegulation(client, year, code, {
             ...metadata,
             'status': 'interpretation',
-            'parser_version': 2,
+            'parser_version': mefParserVersion,
           });
         }
         if (_effectiveProspect(fields, year, html, code)) {
@@ -227,7 +240,7 @@ class MefRates {
             ...metadata,
             if (parsed != null) ...parsed,
             'town': town,
-            'parser_version': 2,
+            'parser_version': mefParserVersion,
             'status': parsed == null ? 'interpretation' : 'effective',
           });
         }
@@ -244,13 +257,13 @@ class MefRates {
         return await _withRegulation(client, year, code, {
           ...metadata,
           'town': town,
-          'parser_version': 2,
+          'parser_version': mefParserVersion,
           'status': 'statutory',
           'source': instructions,
           'rates': _baseRates,
         });
       }
-      final prior = await acquire(2025, code, today);
+      final prior = await acquire(2025, code, today, refresh: refresh);
       if (prior['rates'] == null) {
         return {
           ...metadata,
@@ -261,7 +274,7 @@ class MefRates {
       return await _withRegulation(client, year, code, {
         ...metadata,
         'town': town,
-        'parser_version': 2,
+        'parser_version': mefParserVersion,
         'status': 'carried',
         'source': prior['source'],
         'effective_source': instructions,
@@ -271,11 +284,26 @@ class MefRates {
         ..._rateData(prior),
       });
     } on SocketException {
-      return {'status': 'network', 'index': '$index'};
+      return {
+        ...?local,
+        'acquisition_status': 'network',
+        'status': local?['status'] ?? 'network',
+        'index': '$index',
+      };
     } on HandshakeException {
-      return {'status': 'network', 'index': '$index'};
+      return {
+        ...?local,
+        'acquisition_status': 'network',
+        'status': local?['status'] ?? 'network',
+        'index': '$index',
+      };
     } on HttpException {
-      return {'status': 'unavailable', 'index': '$index'};
+      return {
+        ...?local,
+        'acquisition_status': 'unavailable',
+        'status': local?['status'] ?? 'unavailable',
+        'index': '$index',
+      };
     } on StateError {
       return {'status': 'interpretation', 'index': '$index'};
     } finally {
@@ -289,17 +317,32 @@ class MefRates {
     String code,
     Json data,
   ) async {
-    if (data['rates'] == null || data['regulation'] != null)
+    if (data['regulation'] case final Json saved
+        when saved['verified_for_year'] == year &&
+            saved['minimum_cents'] is int) {
       return _save(year, code, data);
+    }
     Json? regulation;
     try {
       regulation = await _regulation(client, year, code, data);
-    } on IOException {
+    } on SocketException {
       // The rates remain available if a second public source is unreachable.
+      regulation = {'status': 'network'};
+    } on IOException {
+      regulation = {'status': 'unavailable'};
     }
+    final previous = data['regulation'] as Json?;
+    final regulationWithEvidence =
+        regulation?['source'] == null && previous != null
+        ? {...previous, ...?regulation}
+        : regulation;
     return await _save(year, code, {
       ...data,
-      if (regulation != null) 'regulation': regulation,
+      'regulation': regulationWithEvidence,
+      if (data['regulation'] != null &&
+          regulationWithEvidence?['minimum_cents'] == null)
+        'previous_regulation':
+            data['previous_regulation'] ?? data['regulation'],
     });
   }
 
@@ -309,13 +352,6 @@ class MefRates {
     String code,
     Json data,
   ) async {
-    final newer = year == 2025
-        ? await _cached(2026, code, migrate: false)
-        : null;
-    if (newer?['regulation'] case final Json saved) {
-      final adopted = saved['publication_year'] as int?;
-      if (adopted != null && adopted < year) return saved;
-    }
     final town =
         data['town'] as String? ??
         (_catalogHtml(data) == null ? null : _town(_catalogHtml(data)!, code));
@@ -326,70 +362,105 @@ class MefRates {
           ? _catalogHtml(data)!
           : latin1.decode(await _download(client, mefIndex(y, code))),
     );
-    for (var start = year; start >= 2020; start -= 3) {
-      final batch = await Future.wait([
-        for (var y = start; y >= 2020 && y > start - 3; y--) index(y),
-      ]);
-      for (final (edition, html) in batch) {
-        if (_town(html, code) == null ||
-            !RegExp('Anno:\\s*$edition\\b').hasMatch(html))
-          return null;
-        final rows = _indexRows(html, regulatory: true);
-        if (rows.isEmpty) {
-          if (!html.contains(
-            "Non ci sono regolamenti relativi all'anno selezionato.",
-          ))
-            return null;
-          continue;
-        }
-        final effective = <List<String>>[];
-        for (final entry in rows) {
-          if (entry.length < 6 ||
-              _date(entry[2]) == null ||
-              _notes(entry).isNotEmpty)
-            return null;
-          if (!_date(entry[2])!.isAfter(DateTime(year, 10, 28)))
-            effective.add(entry);
-        }
-        if (effective.isEmpty) continue;
-        if (effective.length != 1) return null;
-        final row = effective.single;
-        final link = _pdfLink.firstMatch(row[5]);
-        if (link == null) return null;
-        final reference = _pdfUri(link);
-        final original = await _download(client, reference);
-        final hash = sha256.convert(original).toString();
-        final evidence = <String, dynamic>{
-          'source': '$reference',
-          'sha256': hash,
-          'document': base64Encode(original),
-          'publication_year': edition,
-          'published': row[2],
-        };
-        var txt = await pdfText(original);
-        if (txt == null || txt.trim().isEmpty) {
-          final copy = regulationCopies[hash] as Json?;
-          if (copy == null) return evidence;
-          final url = Uri.tryParse(copy['document'] as String? ?? '');
-          if (url == null || url.scheme != 'https' || url.host.isEmpty)
-            return null;
-          final twin = await _download(client, url);
-          if (sha256.convert(twin).toString() != copy['sha256']) return null;
-          txt = await pdfText(twin);
-          evidence.addAll({
-            'text_source': copy['document'],
-            'authority': copy['authority'],
-            'text_sha256': copy['sha256'],
-            'text_document': base64Encode(twin),
-          });
-        }
-        if (txt == null || !txt.toUpperCase().contains(town.toUpperCase()))
-          return null;
-        final minimum = parseMefMinimum(txt);
-        return {...evidence, if (minimum != null) ...minimum};
+    final checked = <Json>[];
+    for (var y = year; y >= 2020; y--) {
+      final (edition, html) = await index(y);
+      if (_town(html, code) == null ||
+          !RegExp('Anno:\\s*$edition\\b').hasMatch(html))
+        return {'status': 'interpretation', 'checked': checked};
+      checked.add({
+        'year': edition,
+        'index': '${mefIndex(edition, code)}',
+        'sha256': sha256.convert(latin1.encode(html)).toString(),
+      });
+      final rows = _indexRows(html, regulatory: true);
+      if (rows.isEmpty) {
+        if (!html.contains(
+          "Non ci sono regolamenti relativi all'anno selezionato.",
+        ))
+          return {'status': 'interpretation', 'checked': checked};
+        continue;
       }
+      final effective = <List<String>>[];
+      for (final entry in rows) {
+        if (entry.length < 6 ||
+            _date(entry[2]) == null ||
+            _notes(entry).isNotEmpty)
+          return {'status': 'interpretation', 'checked': checked};
+        if (!_date(entry[2])!.isAfter(DateTime(year, 10, 28)))
+          effective.add(entry);
+      }
+      if (effective.isEmpty) continue;
+      if (effective.length != 1)
+        return {'status': 'interpretation', 'checked': checked};
+      final row = effective.single;
+      final link = _pdfLink.firstMatch(row[5]);
+      final resolution = row.length > 6 ? _pdfLink.firstMatch(row[6]) : null;
+      if (link == null) return {'status': 'interpretation', 'checked': checked};
+      final reference = _pdfUri(link);
+      final original = await _download(client, reference);
+      final hash = sha256.convert(original).toString();
+      final evidence = <String, dynamic>{
+        'source': '$reference',
+        'sha256': hash,
+        'document': base64Encode(original),
+        'publication_year': edition,
+        'published': row[2],
+        'checked': checked,
+        if (resolution != null) 'resolution': '${_pdfUri(resolution)}',
+      };
+      var txt = await pdfText(original);
+      if (txt == null || txt.trim().isEmpty) {
+        evidence['scan'] = true;
+        if (resolution != null) {
+          try {
+            final body = await _download(client, _pdfUri(resolution));
+            final appendix = await pdfText(body);
+            if (appendix != null &&
+                RegExp(
+                  r'\bregolamento\b',
+                  caseSensitive: false,
+                ).hasMatch(appendix) &&
+                RegExp(
+                      r'\bart(?:icolo|\.)\s*\d+',
+                      caseSensitive: false,
+                    ).allMatches(appendix).length >=
+                    5 &&
+                parseMefMinimum(appendix) != null) {
+              txt = appendix;
+              evidence.addAll({
+                'text_source': '${_pdfUri(resolution)}',
+                'text_sha256': sha256.convert(body).toString(),
+                'text_document': base64Encode(body),
+              });
+            }
+          } on IOException {
+            // Keep the ministerial original when its second attachment is unreachable.
+          }
+        }
+        if (txt == null || txt.trim().isEmpty) {
+          final ocr = await _ocrText(original);
+          final proposal = ocr == null ? null : parseMefMinimum(ocr);
+          return {
+            ...evidence,
+            'status': 'interpretation',
+            if (proposal != null) 'ocr_proposal': proposal,
+          };
+        }
+      }
+      if (!RegExp(
+        r'\bIMU\b|imposta municipale propria',
+        caseSensitive: false,
+      ).hasMatch(txt))
+        return {...evidence, 'status': 'interpretation'};
+      final minimum = parseMefMinimum(txt);
+      return {
+        ...evidence,
+        'status': minimum == null ? 'partial' : 'usable',
+        if (minimum != null) ...{'verified_for_year': year, ...minimum},
+      };
     }
-    return null;
+    return {'status': 'not_published', 'checked': checked};
   }
 
   Future<Json?> _interpret(String original, int year, String town) async {
@@ -398,6 +469,35 @@ class MefRates {
   }
 
   Future<Json> _save(int year, String code, Json payload) async {
+    final old = await _cached(year, code, migrate: false);
+    if (old != null) {
+      final previous = (old['retained_evidence'] as List? ?? []).cast<Json>();
+      final revisions = [...previous];
+      final regulation = old['regulation'] as Json?;
+      final newRegulation = payload['regulation'] as Json?;
+      final changedOriginal =
+          old['document'] is String && old['sha256'] != payload['sha256'];
+      final changedRegulation =
+          regulation?['document'] is String &&
+          (regulation?['sha256'] != newRegulation?['sha256'] ||
+              regulation?['text_sha256'] != newRegulation?['text_sha256']);
+      if (changedOriginal || changedRegulation) {
+        revisions.add({
+          for (final k in [
+            'source',
+            'published',
+            'index_body',
+            'index_sha256',
+            'document',
+            'sha256',
+          ])
+            if (changedOriginal && old[k] != null) k: old[k],
+          if (changedRegulation) 'regulation': regulation,
+        });
+      }
+      if (revisions.isNotEmpty)
+        payload = {...payload, 'retained_evidence': revisions};
+    }
     await directory.create(recursive: true);
     final staging = await directory.createTemp('acquisition-');
     try {
@@ -409,6 +509,63 @@ class MefRates {
     }
     return payload;
   }
+}
+
+Future<String?> _ocrText(Uint8List original) async {
+  if (!Platform.isLinux && !Platform.isMacOS && !Platform.isWindows)
+    return null;
+  final folder = await Directory.systemTemp.createTemp('imu-mef-ocr-');
+  try {
+    final languages = await _localProcess('tesseract', ['--list-langs']);
+    if (languages == null || !languages.split('\n').contains('ita'))
+      return null;
+    final pdf = await File(
+      p.join(folder.path, 'regolamento.pdf'),
+    ).writeAsBytes(original);
+    final converted = await _localProcess('pdftoppm', [
+      '-f',
+      '1',
+      '-l',
+      '200',
+      '-scale-to',
+      '1700',
+      '-gray',
+      '-png',
+      pdf.path,
+      p.join(folder.path, 'pagina'),
+    ]);
+    if (converted == null) return null;
+    final pages = await folder
+        .list()
+        .where((f) => f.path.endsWith('.png'))
+        .map((f) => f.path)
+        .toList();
+    if (pages.isEmpty) return null;
+    final list = await File(
+      p.join(folder.path, 'pagine.txt'),
+    ).writeAsString((pages..sort()).join('\n'));
+    return await _localProcess('tesseract', [list.path, 'stdout', '-l', 'ita']);
+  } on IOException {
+    return null;
+  } finally {
+    await folder.delete(recursive: true);
+  }
+}
+
+Future<String?> _localProcess(String executable, List<String> arguments) async {
+  final process = await Process.start(executable, arguments);
+  final stdout = process.stdout.transform(utf8.decoder).join();
+  final stderr = process.stderr.drain<void>();
+  final status = await process.exitCode.timeout(
+    const Duration(seconds: 45),
+    onTimeout: () {
+      process.kill();
+      return -1;
+    },
+  );
+  await stderr;
+  final output = await stdout;
+  return status == 0 ? output : null;
 }
 
 Future<Uint8List> _download(HttpClient client, Uri uri) async {
@@ -490,21 +647,12 @@ List<List<String>> _indexRows(String html, {required bool regulatory}) {
     caseSensitive: false,
   );
   final position = html.indexOf(marker);
-  final table = position < 0
-      ? html
-      : html.substring(position).split('</table>').first;
+  if (position < 0) return [];
+  final table = html.substring(position).split('</table>').first;
   return matches
       .allMatches(table)
       .map((m) => fields.allMatches(m[1]!).map((d) => d[1]!.trim()).toList())
-      .where(
-        (row) =>
-            row.length >= 6 &&
-            row[3].toUpperCase() == 'IMU' &&
-            (regulatory
-                ? row[5].contains('CIMUNIC')
-                : !row[5].contains('CIMUNIC')) &&
-            (_pdfLink.hasMatch(row[5]) || row[5].contains('download_lib')),
-      )
+      .where((row) => row.length >= 6 && row[3].toUpperCase() == 'IMU')
       .toList();
 }
 

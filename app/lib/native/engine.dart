@@ -43,7 +43,16 @@ Future<Json> engine(String op, Json payload) => Isolate.run(
 Future<String?> pdfText(List<int> data) =>
     Isolate.run(() => _call('imu_pdf_text_v1', data)['text'] as String?);
 
-Future<Uint8List> f24Bytes(Uint8List blank, List<List<Json>> pages) =>
+Future<Uint8List> f24a0Bytes(Json request) => Isolate.run(() {
+  final bytes = _callBytes('imu_f24a0_v1', utf8.encode(jsonEncode(request)));
+  if (bytes.isEmpty)
+    throw StateError(
+      'Il file F24A0 richiede dati anagrafici ASCII e importi compatibili con il tracciato.',
+    );
+  return bytes;
+});
+
+Future<Uint8List> f24Bytes(Uint8List blank, List<Object> pages) =>
     Isolate.run(() {
       final header = ByteData(4)..setUint32(0, blank.length);
       final input = [

@@ -151,11 +151,7 @@ void main() {
     final result = jsonDecode(calc['result'] as String) as Json;
     final snapshot = jsonDecode(calc['request'] as String) as Json;
     final preview = await f24Preview(result, snapshot['identity'] as Json);
-    final report = await analytical(
-      result,
-      snapshot['identity'] as Json,
-      (snapshot['assets'] as List).cast<Json>(),
-    );
+    final report = await analytical(result, snapshot);
     expect(ascii.decode(preview.take(4).toList()), '%PDF');
     expect(ascii.decode(report.take(4).toList()), '%PDF');
     await db.saveDocument(
@@ -689,7 +685,7 @@ void main() {
             ..remove('regulation');
           await local.writeAsString(jsonEncode(previous));
           final updated = (await db.mef.cached(year, 'A028'))!;
-          expect(updated['parser_version'], 2);
+          expect(updated['parser_version'], 3);
           expect(mefRate(updated, 'ordinary', 'C/2'), 1060);
           expect(mefRate(updated, 'productive_d', 'D/3'), 760);
           expect(mefRate(updated, 'ordinary', 'C/1'), isNull);
@@ -703,7 +699,10 @@ void main() {
           expect(minimum['publication_year'], 2020);
           expect(minimum['article'], '12');
           await local.writeAsString(
-            jsonEncode({...updated, 'regulation': minimum}),
+            jsonEncode({
+              ...updated,
+              'regulation': {...minimum, 'verified_for_year': year},
+            }),
           );
         }
       }
