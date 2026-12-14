@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../civil_date.dart';
-export '../civil_date.dart' show parseDate;
+export '../civil_date.dart' show parseDate, documentReference;
 
 String displayDate(String? iso, {String empty = '—'}) {
   if (iso == null || iso.isEmpty) return empty;

@@ -63,9 +63,12 @@ jobs:
             message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit" --jq .commit.message)
           fi
           printf '%s\n' "$message" | sed '/^Replaces-Release: /d' > "$RUNNER_TEMP/imu-release-notes"
+          printf '\nAsset in preparazione per il commit `%s`.\n' "$commit" >> "$RUNNER_TEMP/imu-release-notes"
       - name: Prepara la bozza della release
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            [[ $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) == true ]]
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/imu-release-notes"
             exit 0
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
@@ -197,11 +200,17 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      BUILD_COMMIT: ${{ needs.release.outputs.commit }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          persist-credentials: false
       - name: Verifica pacchetti e checksum della bozza
         run: |
           assets="$RUNNER_TEMP/imu-assets"
           mkdir "$assets"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$BUILD_COMMIT" ]]
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq \
             '.assets[] | select(.state == "uploaded" and .size > 0) | .name' > "$assets/names"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'imu-manager-*' --dir "$assets"
@@ -213,6 +222,26 @@ jobs:
             [[ "${checksum:0:64}" =~ ^[a-f0-9]{64}$ && "${checksum:64}" == "  $name" ]]
             printf '%s  %s\n' "${checksum:0:64}" "$name" | sha256sum --strict --check -
           done
+      - name: Prepara il payload fiscale v3 da firmare dopo l’audit
+        if: env.TAG == 'v0.6.0'
+        run: |
+          target="$RUNNER_TEMP/imu-fiscal-v3.payload.json"
+          python3 tools/sign-fiscal-pack.py --prepare --version 3 \
+            --rules app/assets/rules.json --mef app/assets/mef_policy.json > "$target"
+          cd "$RUNNER_TEMP"
+          sha256sum imu-fiscal-v3.payload.json > imu-fiscal-v3.payload.json.sha256
+          digest=$(cut -d' ' -f1 imu-fiscal-v3.payload.json.sha256)
+          grep -Fq "$digest" "$GITHUB_WORKSPACE/app/lib/storage/fiscal_rules.dart"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
+            imu-fiscal-v3.payload.json imu-fiscal-v3.payload.json.sha256 --clobber
+      - name: Attesta il commit compilato
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$BUILD_COMMIT" ]]
+          notes="$RUNNER_TEMP/imu-verified-notes.md"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body |
+            sed '/^Asset in preparazione per il commit /d' > "$notes"
+          printf '\nAsset verificati dal commit `%s`.\n' "$BUILD_COMMIT" >> "$notes"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: [release, verify]

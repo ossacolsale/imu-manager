@@ -13,3 +13,10 @@ String? parseDate(String raw) {
   if (date.year != y || date.month != m || date.day != d) return null;
   return date.toIso8601String().substring(0, 10);
 }
+
+bool documentReference(String source) {
+  if (source.length < 8 || source.length > 1500) return false;
+  final link = Uri.tryParse(source);
+  return link?.hasScheme != true ||
+      (link?.scheme == 'https' && link!.host.isNotEmpty);
+}

@@ -282,6 +282,23 @@ class _RavvedimentoState extends State<Ravvedimento> {
               else if ((preview['rows'] as List).isEmpty)
                 const Text('Il capitale della rata risulta già riconciliato.')
               else ...[
+                Text(switch (preview['boundary_status']) {
+                  'national_verified' => 'Disciplina nazionale verificata',
+                  'local_verified' => 'Disciplina comunale verificata',
+                  _ => 'Disciplina comunale da verificare',
+                }),
+                if (preview['boundary_review_required'] == true) ...[
+                  Text(
+                    'Il criterio nazionale e quello dell’anniversario danno importi diversi. Con l’anniversario il totale è ${euro(preview['alternative_payment_cents'] as int)}.',
+                  ),
+                  if (preview['boundary_review_source']
+                      case final String source)
+                    SelectableText(source),
+                  OutlinedButton(
+                    onPressed: busy ? null : documentBoundary,
+                    child: const Text('Indica il criterio verificato'),
+                  ),
+                ],
                 Text(
                   '${preview['payment_candidate'] == true ? 'Da versare' : 'Simulazione'} ${euro(preview['payment_total_cents'] as int)}',
                   style: Theme.of(context).textTheme.titleLarge,
@@ -317,7 +334,8 @@ class _RavvedimentoState extends State<Ravvedimento> {
                     'Arrotondamento sul rigo F24 ${euro((preview['payment_total_cents'] as int) - (preview['principal_cents'] as int) - (preview['penalty_cents'] as int) - (preview['interest_cents'] as int))}',
                   ),
                 const SizedBox(height: 8),
-                if (preview['payment_candidate'] != true)
+                if (preview['payment_candidate'] != true &&
+                    preview['boundary_review_required'] != true)
                   const Text(
                     'Per emettere un F24, apri il ravvedimento dalla rata di una liquidazione aggiornata.',
                   ),
@@ -349,7 +367,8 @@ class _RavvedimentoState extends State<Ravvedimento> {
                     ),
                 ],
 
-                if (!date.isAfter(DateTime.now())) ...[
+                if (preview['boundary_review_required'] != true &&
+                    !date.isAfter(DateTime.now())) ...[
                   input(
                     'Riferimento alla quietanza',
                     set: (v) => receipt = v.trim(),
@@ -524,7 +543,69 @@ class _RavvedimentoState extends State<Ravvedimento> {
       edit(() => date = DateTime.parse(selected));
   }
 
-  Future<void> calculate() async {
+  Future<void> documentBoundary() async {
+    String? criterion;
+    var source = '';
+    final evidence = await showDialog<Json>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Disciplina applicabile alla rata'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Verifica il regolamento vigente alla violazione o una risposta scritta dell’ufficio tributi.',
+            ),
+            DropdownButtonFormField<String>(
+              items: const [
+                DropdownMenuItem(
+                  value: 'national',
+                  child: Text('Termine dichiarativo nazionale'),
+                ),
+                DropdownMenuItem(
+                  value: 'anniversary',
+                  child: Text('Anniversario della scadenza'),
+                ),
+              ],
+              onChanged: (value) => criterion = value,
+            ),
+            input(
+              'Collegamento o estremi del documento',
+              set: (value) => source = value.trim(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (criterion == null || !documentReference(source)) {
+                showProblem(
+                  context,
+                  StateError(
+                    'Indica il criterio e gli estremi o il collegamento al documento.',
+                  ),
+                );
+                return;
+              }
+              Navigator.pop(context, {
+                'criterion': criterion,
+                'source': source,
+              });
+            },
+            child: const Text('Ricalcola'),
+          ),
+        ],
+      ),
+    );
+    if (evidence == null || !mounted || entered == null) return;
+    await calculate(evidence: evidence);
+  }
+
+  Future<void> calculate({Json? evidence}) async {
     setState(() => busy = true);
     try {
       final input = <String, dynamic>{
@@ -541,6 +622,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
         'assessment_notified': notified,
         'control_known': control,
         'formal_stage': formal,
+        if (evidence != null) 'boundary_evidence': evidence,
         if (widget.proposal['calculation_id'] != null)
           'calculation_id': widget.proposal['calculation_id'],
       };

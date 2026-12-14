@@ -1251,6 +1251,13 @@ class _HoldingWizardState extends State<HoldingWizard> {
             ),
           ExpansionTile(
             title: const Text('Condizioni fiscali particolari'),
+            subtitle: Text(switch (kind) {
+              'terreno' =>
+                'Ad esempio un’esenzione per la zona o per chi coltiva il terreno.',
+              'area' => 'Ad esempio un’agevolazione prevista dal Comune.',
+              _ =>
+                'Ad esempio inagibilità documentata, vincolo storico o agevolazioni comunali.',
+            }),
             initiallyExpanded:
                 facts.isNotEmpty || widget.fiscalCondition != null,
             children: [

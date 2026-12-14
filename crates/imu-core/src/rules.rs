@@ -409,7 +409,7 @@ impl Bundle {
                     }
                 }
         });
-        if self.schema_version != 2
+        if !matches!(self.schema_version, 2 | 3)
             || !source_ok(&self.id)
             || !source_ok(&self.rounding_source)
             || !source_ok(&self.installments_source)

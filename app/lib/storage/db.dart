@@ -15,7 +15,7 @@ import '../imu/mef_policy.dart';
 import 'fiscal_rules.dart';
 import '../assets/shares.dart';
 import '../assets/variations.dart';
-import '../civil_date.dart' show parseDate;
+import '../civil_date.dart' show parseDate, documentReference;
 import '../people/identity.dart';
 import '../people/iban.dart';
 
@@ -1715,6 +1715,26 @@ class Archive {
         : jsonDecode(rows.single['payload'] as String) as Json;
   }
 
+  Future<void> saveMonthlyEvidence(
+    String persona,
+    int year,
+    String fingerprint,
+    bool useAfter,
+    String source,
+  ) => _private.transaction(() async {
+    if (!documentReference(source) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(fingerprint)) {
+      throw StateError(
+        'Indica gli estremi o il collegamento al criterio applicabile.',
+      );
+    }
+    final key = 'imu_month:$persona:$year';
+    await saveDraft({
+      ...?await draft(key: key),
+      fingerprint: {'use_after': useAfter, 'source': source},
+    }, key: key);
+  });
+
   Future<void> clearDraft({String key = 'holding'}) =>
       _private.customStatement('DELETE FROM bozza WHERE id=?', [key]);
 
@@ -2074,7 +2094,9 @@ class Archive {
         }
       }
     }
+    final monthlyEvidence = await draft(key: 'imu_month:$persona:$year');
     return {
+      if (monthlyEvidence != null) 'monthly_evidence': monthlyEvidence,
       'bundle': {
         ...catalog,
         'rates': official,
@@ -2439,7 +2461,9 @@ class Archive {
     });
     if (result['status'] == 'ok') {
       result['payment_candidate'] =
-          origin != null && (result['rows'] as List).isNotEmpty;
+          origin != null &&
+          result['boundary_review_required'] != true &&
+          (result['rows'] as List).isNotEmpty;
     }
     return result;
   }
@@ -2492,7 +2516,7 @@ class Archive {
           input,
           requireOrigin: true,
         );
-        if (fresh['status'] != 'ok' ||
+        if (fresh['payment_candidate'] != true ||
             ((fresh['rows'] as List?)?.isEmpty ?? true) ||
             jsonEncode(fresh) != jsonEncode(result) ||
             (input['date'] as String).compareTo(civil(DateTime.now())) < 0) {
@@ -2529,6 +2553,7 @@ class Archive {
   ) => _private.transaction(() async {
     final fresh = await previewRavvedimento(persona, input);
     if (fresh['status'] != 'ok' ||
+        fresh['boundary_review_required'] == true ||
         fresh['payment_total_cents'] == null ||
         jsonEncode(fresh) != jsonEncode(preview)) {
       throw StateError(

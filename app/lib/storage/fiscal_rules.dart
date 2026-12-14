@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 
 import '../civil_date.dart';
@@ -12,8 +13,10 @@ import '../native/engine.dart';
 
 const _project = 'ossacolsale/imu-manager';
 const _publicKey = 'd5ABwiEQJQOdypQGUYUksP0r+gOB+V7Ij1UC+0YaCsQ=';
-const bundledFiscalVersion = 2;
+const bundledFiscalVersion = 3;
 const bundledFiscalIntegrity =
+    '2bf1c01d498369924c4fed6d164b9d0845b5297c15198d61c2c7d1f0969c00f7';
+const _legacyV2Integrity =
     '289671bfaeccdd253c13852f15f4a895baf8d1410540b120fe9938be2d9a51c8';
 final officialRulesUrl = Uri.https(
   'raw.githubusercontent.com',
@@ -113,20 +116,34 @@ class FiscalRuleStore {
       final document = jsonDecode(utf8.decode(payload)) as Json;
       final version = document['version'] as int;
       if (document['project'] != _project ||
-          document['format'] != 1 ||
+          document['format'] != (version >= bundledFiscalVersion ? 2 : 1) ||
           document['protocol'] != 1 ||
           version < 1 ||
           version > 999999999) {
         throw StateError('Versione del pacchetto fiscale incompatibile.');
       }
-      if (version == bundledFiscalVersion &&
-          _verificationKey == null &&
-          digest != bundledFiscalIntegrity) {
+      if (_verificationKey == null &&
+          (version == bundledFiscalVersion &&
+                  digest != bundledFiscalIntegrity ||
+              version == 2 && digest != _legacyV2Integrity)) {
         throw StateError(
           'Il digest non corrisponde alla versione ufficiale incorporata.',
         );
       }
       final bundle = document['rules'] as Json;
+      if (bundle['schema_version'] !=
+          (version >= bundledFiscalVersion ? 3 : 2)) {
+        throw StateError(
+          'Schema delle regole incompatibile con la versione del pacchetto.',
+        );
+      }
+      if (version > bundledFiscalVersion) {
+        await _checkHistoricalRevision(
+          bundle,
+          document['mef'] as Json,
+          document['revision_source'],
+        );
+      }
       if (bundle['calendar'] is! List) {
         throw StateError(
           'Il pacchetto deve dichiarare il calendario delle rate.',
@@ -158,6 +175,59 @@ class FiscalRuleStore {
       throw StateError('Firma o contenuto del pacchetto fiscale non valido.');
     }
   }
+
+  Future<void> _checkHistoricalRevision(
+    Json rules,
+    Json mef,
+    Object? source,
+  ) async {
+    final baseline =
+        jsonDecode(await rootBundle.loadString('assets/rules.json')) as Json;
+    final policy =
+        jsonDecode(await rootBundle.loadString('assets/mef_policy.json'))
+            as Json;
+    final lastYear = (baseline['years'] as List).cast<int>().reduce(
+      (a, b) => a > b ? a : b,
+    );
+    Json projection(Json bundle, Json policies) => {
+      for (final section in [
+        'rates',
+        'farmland_zones',
+        'month_rules',
+        'calendar',
+      ])
+        section:
+            (bundle[section] as List? ?? [])
+                .cast<Json>()
+                .where((row) => (row['year'] as int) <= lastYear)
+                .map(_canonical)
+                .toList()
+              ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b))),
+      for (final section in ['bases', 'benefits', 'ravvedimento'])
+        section: _canonical(bundle[section]),
+      'mef': {
+        for (final entry in policies.entries)
+          if (int.parse(entry.key) <= lastYear) entry.key: entry.value,
+      },
+    };
+    if (jsonEncode(_canonical(projection(rules, mef))) ==
+        jsonEncode(_canonical(projection(baseline, policy))))
+      return;
+    final link = source is String ? Uri.tryParse(source) : null;
+    if (link?.scheme != 'https' || link!.host.isEmpty) {
+      throw StateError(
+        'Le modifiche alle regole storiche richiedono una fonte esplicita nella revisione firmata.',
+      );
+    }
+  }
+
+  static Object? _canonical(Object? value) => switch (value) {
+    Json map => {
+      for (final key in map.keys.toList()..sort()) key: _canonical(map[key]),
+    },
+    List items => items.map(_canonical).toList(),
+    _ => value,
+  };
 
   Future<List<File>> files() async {
     if (!await directory.exists()) return [];
@@ -201,6 +271,7 @@ class FiscalRuleStore {
   Future<({FiscalRules? pack, bool recoveryPending})> scan() async {
     var pending = false;
     for (final file in await files()) {
+      if (_version(file) < bundledFiscalVersion) continue;
       try {
         if (await _conflict(_version(file)).exists()) {
           pending = true;

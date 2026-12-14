@@ -126,10 +126,19 @@ struct Request {
     unverified_publications: BTreeSet<(i32, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rate_reviews: Vec<RateReview>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    monthly_evidence: BTreeMap<String, MonthlyEvidence>,
     #[serde(default)]
     payments_confirmed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     advance_mode: Option<AdvanceMode>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MonthlyEvidence {
+    use_after: bool,
+    source: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -401,14 +410,6 @@ fn months(req: &Request) -> Result<Vec<Month<'_>>> {
                 }
                 let mut basis = first;
                 if band.iter().any(|a| !same_terms(first, a)) {
-                    let Some(rule) = req
-                        .bundle
-                        .month_rules
-                        .iter()
-                        .find(|rule| rule.year == req.year && rule.comune == first.comune)
-                    else {
-                        return Err(blocked("intra_month_change", "period", Some(id)));
-                    };
                     if held != length
                         || band.len() != 2
                         || first.right != last.right
@@ -422,13 +423,44 @@ fn months(req: &Request) -> Result<Vec<Month<'_>>> {
                     {
                         return Err(blocked("intra_month_change", "period", Some(id)));
                     }
-                    let earlier = (last.from - start).num_days() * 2;
-                    if earlier < length
-                        || (earlier == length && matches!(rule.tie, MonthTie::Later))
+                    if let Some(rule) = req
+                        .bundle
+                        .month_rules
+                        .iter()
+                        .find(|rule| rule.year == req.year && rule.comune == first.comune)
                     {
-                        basis = last;
+                        let earlier = (last.from - start).num_days() * 2;
+                        if earlier < length
+                            || (earlier == length && matches!(rule.tie, MonthTie::Later))
+                        {
+                            basis = last;
+                        }
+                        month_source = Some(rule.source.as_str());
+                    } else {
+                        let within_month = |asset: &Asset| {
+                            let mut value = json!(asset);
+                            value["from"] = json!(asset.from.max(start));
+                            value["until"] = json!(asset.until.unwrap_or(end).min(end));
+                            value
+                        };
+                        let key = digest(&(within_month(first), within_month(last)));
+                        if let Some(evidence) = req.monthly_evidence.get(&key) {
+                            if !source_ok(&evidence.source) || evidence.source.trim().len() < 8 {
+                                return Err(invalid("monthly_evidence"));
+                            }
+                            if evidence.use_after {
+                                basis = last;
+                            }
+                            month_source = Some(evidence.source.as_str());
+                        } else {
+                            let mut issue = blocked("intra_month_change", "period", Some(id));
+                            issue["diagnostic"]["month_evidence"] = json!({
+                                "key": key, "month": month, "comune": first.comune,
+                                "effective": last.from,
+                            });
+                            return Err(issue);
+                        }
                     }
-                    month_source = Some(rule.source.as_str());
                 }
                 if !same_terms(*representative.get_or_insert(basis), basis) {
                     return Err(blocked("intra_month_change", "period", Some(id)));

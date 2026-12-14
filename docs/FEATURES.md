@@ -9,7 +9,7 @@ IMU Manager conserva sul dispositivo persone, immobili, quote, versamenti, docum
 - **Registra una variazione** raccoglie più immobili e titolari in un’operazione. Le compravendite, donazioni e successioni con quote già definite permettono di indicare più passaggi e la controparte esterna. Il riepilogo mostra quote residue e acquisite e viene salvato in una transazione.
 - Il cambio di abitazione principale acquisisce le date individuali di residenza e dimora. Il programma propone le vecchie posizioni e chiede la nuova destinazione. Controlla il diritto del titolare e una pertinenza per C/2, C/6 e C/7, comprese quelle accatastate insieme alla casa.
 - Locazioni, comodati, diritti reali, condizioni fiscali e visure propongono i dati del periodo interessato. Per l’ultimazione dei lavori si può indicare il primo utilizzo precedente. Per l’estinzione dell’usufrutto servono due titoli complementari già collegati sulla stessa quota.
-- Le date dell’evento e della decorrenza possono differire. Il motore tratta il giorno di acquisto secondo il comma 761. Usa un criterio comunale distinto solo nel perimetro documentato per le altre variazioni inframensili. [Normativa e limiti](COVERAGE.md)
+- Le date dell’evento e della decorrenza possono differire. Il motore tratta il giorno di acquisto secondo il comma 761. Usa il criterio locale verificato o la scelta documentata dall’utente per attribuire il mese a una delle due situazioni con possesso e quota invariati. [Normativa e limiti](COVERAGE.md)
 
 Le trasformazioni tra terreno, area edificabile e fabbricato e le fusioni o frazionamenti catastali richiedono un modello di successione tra unità. Restano fuori copertura. L’inserimento di unità indipendenti in loro sostituzione può duplicare l’imponibile.
 
@@ -18,7 +18,7 @@ Le trasformazioni tra terreno, area edificabile e fabbricato e le fusioni o fraz
 - Il calcolo distingue acconto, saldo e imposta annua. Acconto e saldo riportano fonti e annualità delle aliquote. Il dettaglio include quote, mesi, condizioni, riduzioni, detrazioni, soglie e arrotondamenti.
 - Si possono registrare versamenti e quietanze e riconciliare il saldo con l’acconto regolare, effettivo o irregolare. Lo storico conserva i calcoli e gli F24 già emessi.
 - Il PDF ufficiale, F24A0, F24Q, copia dei righi ed esportazione cumulativa richiedono un calcolo fiscalmente attuale. Le simulazioni hanno etichetta distinta e possono produrre un riepilogo o un’anteprima.
-- Il ravvedimento pagabile parte dalla rata di una liquidazione attuale. Il sistema ricontrolla capitale e regole, poi applica i versamenti e calcola sanzione e interessi. Inserendo un importo direttamente si ottiene una simulazione.
+- Il ravvedimento pagabile parte dalla rata di una liquidazione attuale. Il sistema ricontrolla capitale e regole, poi applica i versamenti e calcola sanzione e interessi. Inserendo un importo direttamente si ottiene una simulazione. La finestra in cui i criteri sanzionatori divergono mostra i due importi e consente di documentare la disciplina applicabile alla rata.
 
 ## Dati comunali e aggiornamenti
 

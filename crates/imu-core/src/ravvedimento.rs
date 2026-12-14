@@ -37,6 +37,7 @@ struct LocalBoundary {
 #[serde(rename_all = "snake_case")]
 enum LocalCriterion {
     Anniversary,
+    National,
     Review,
 }
 #[derive(Debug, Deserialize, Serialize)]
@@ -88,6 +89,13 @@ impl Schedule {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BoundaryEvidence {
+    criterion: LocalCriterion,
+    source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Input {
     pub year: i32,
     pub phase: Operation,
@@ -104,6 +112,8 @@ pub(crate) struct Input {
     pub control_known: bool,
     #[serde(default)]
     pub formal_stage: bool,
+    #[serde(default)]
+    boundary_evidence: Option<BoundaryEvidence>,
 }
 
 #[derive(Deserialize)]
@@ -186,28 +196,34 @@ pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
         trace.push(json!({"from":cursor,"through":through,"days":days,"source":y.interest_source}));
         cursor = through.succ_opt().unwrap();
     }
-    let mut boundary = y.declaration_due;
-    let mut local_source = None;
-    if delay > i64::from(schedule.half_through_days) {
-        let violation = due.succ_opt().unwrap();
-        if let Some(local) = schedule.local_boundaries.iter().find(|r| {
-            r.comune == i.comune && (r.violation_from..=r.violation_through).contains(&violation)
-        }) {
-            let anniversary = due.checked_add_months(Months::new(12)).unwrap();
-            match local.criterion {
-                LocalCriterion::Anniversary => {
-                    boundary = anniversary;
-                    local_source = Some(&local.source);
-                }
-                LocalCriterion::Review if (i.date <= boundary) != (i.date <= anniversary) => {
-                    let mut issue = blocked("ravvedimento_boundary_review", "date", None);
-                    issue["diagnostic"]["source"] = json!(local.source);
-                    return Err(issue);
-                }
-                LocalCriterion::Review => {}
-            }
-        }
+    let violation = due.succ_opt().unwrap();
+    let anniversary = due.checked_add_months(Months::new(12)).unwrap();
+    let local = schedule.local_boundaries.iter().find(|r| {
+        r.comune == i.comune && (r.violation_from..=r.violation_through).contains(&violation)
+    });
+    let signed = local.filter(|r| !matches!(r.criterion, LocalCriterion::Review));
+    let manual = i.boundary_evidence.as_ref();
+    if manual.is_some_and(|e| {
+        !source_ok(&e.source)
+            || e.source.trim().len() < 8
+            || matches!(e.criterion, LocalCriterion::Review)
+    }) {
+        return Err(invalid("boundary_evidence"));
     }
+    let criterion = signed.map(|r| r.criterion).or(manual.map(|e| e.criterion));
+    let boundary = if matches!(criterion, Some(LocalCriterion::Anniversary)) {
+        anniversary
+    } else {
+        y.declaration_due
+    };
+    let divergent = delay > i64::from(schedule.half_through_days)
+        && schedule.declaration_divisor != schedule.later_divisor
+        && (i.date <= y.declaration_due) != (i.date <= anniversary);
+    let status = match criterion {
+        Some(LocalCriterion::National) => "national_verified",
+        Some(LocalCriterion::Anniversary) => "local_verified",
+        _ => "local_unverified",
+    };
     let divisor = if delay <= i64::from(schedule.short_through_days) {
         schedule.short_divisor
     } else if delay <= i64::from(schedule.half_through_days) {
@@ -243,8 +259,30 @@ pub(crate) fn calculate(schedule: Schedule, i: Input) -> Result<Value> {
             "ravvedimento":true,"changed":i.changed,"payment_cents":payment,"deduction_cents":i.deduction_cents
         }]
     });
-    if let Some(source) = local_source {
+    result["boundary_status"] = json!(status);
+    result["boundary_review_required"] = json!(false);
+    if let Some(source) = signed.map(|r| &r.source).or(manual.map(|e| &e.source)) {
         result["local_boundary_source"] = json!(source);
+    }
+    if divergent && criterion.is_none() {
+        let alternative = if i.date <= anniversary {
+            schedule.declaration_divisor
+        } else {
+            schedule.later_divisor
+        };
+        let penalty = ratio(residual, 1)
+            * ratio(
+                i64::from(schedule.sanction_percent),
+                100 * i64::from(alternative),
+            );
+        let alternative_payment = round_cents(&(ratio(residual, 1) + &penalty + interest), 100)?;
+        if alternative_payment != payment || result["penalty_cents"] != round_cents(&penalty, 1)? {
+            result["boundary_review_required"] = json!(true);
+            result["alternative_payment_cents"] = json!(alternative_payment);
+            if let Some(review) = local {
+                result["boundary_review_source"] = json!(review.source);
+            }
+        }
     }
     Ok(result)
 }

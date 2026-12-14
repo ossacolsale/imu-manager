@@ -543,12 +543,24 @@ fn ravvedimento_divisore_nazionale_e_finestra_controversa() {
     // Sanzione minima 25%: 250 / 8 = 31,25; 250 / 7 = 35,71.
     assert_eq!(run(&input)["penalty_cents"], 3571);
     input["payload"]["input"]["comune"] = json!("B157");
-    assert_eq!(
-        run(&input)["diagnostic"]["code"],
-        "ravvedimento_boundary_review"
+    let review = run(&input);
+    assert_eq!(review["boundary_status"], "local_unverified");
+    assert_eq!(review["boundary_review_required"], true);
+    assert!(
+        review["alternative_payment_cents"].as_i64().unwrap()
+            < review["payment_total_cents"].as_i64().unwrap()
     );
+    input["payload"]["input"]["boundary_evidence"] =
+        json!({"criterion":"national","source":"https://comune.example/regolamento"});
+    assert_eq!(run(&input)["boundary_status"], "national_verified");
+    assert_eq!(run(&input)["boundary_review_required"], false);
+    input["payload"]["input"]
+        .as_object_mut()
+        .unwrap()
+        .remove("boundary_evidence");
     input["payload"]["input"]["date"] = json!("2026-06-30");
     assert_eq!(run(&input)["penalty_cents"], 3125);
+    assert_eq!(run(&input)["boundary_review_required"], false);
     input["payload"]["input"]["date"] = json!("2026-12-17");
     assert_eq!(run(&input)["penalty_cents"], 3571);
     input["payload"]["input"]["date"] = json!("2026-07-01");
@@ -603,6 +615,15 @@ fn mezzo_mese_con_criterio_comunale_e_cambio_catastale() {
         .to_string()
         .contains("local.non_transfer_month"));
     input["payload"]["bundle"]["month_rules"] = json!([]);
+    let blocked = run(&input);
+    assert_eq!(blocked["diagnostic"]["code"], "intra_month_change");
+    let key = blocked["diagnostic"]["month_evidence"]["key"]
+        .as_str()
+        .unwrap();
+    input["payload"]["monthly_evidence"][key] =
+        json!({"use_after":false,"source":"https://comune.example/regolamento"});
+    assert_eq!(run(&input)["rows"][0]["annual_cents"], 140000);
+    input["payload"]["assets"][1]["income_cents"] = json!(110000);
     assert_eq!(run(&input)["diagnostic"]["code"], "intra_month_change");
 }
 

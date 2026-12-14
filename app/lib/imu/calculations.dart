@@ -368,6 +368,10 @@ class _CalculateState extends State<Calculate> {
   );
 
   Future<void> fix(Json d) async {
+    if (d['month_evidence'] case final Json month) {
+      await resolveMonth(d, month);
+      return;
+    }
     if (d['rate'] case final Json rate when d['condition'] == null) {
       final result = await Navigator.push<bool>(
         context,
@@ -427,6 +431,70 @@ class _CalculateState extends State<Calculate> {
               ),
       ),
     );
+  }
+
+  Future<void> resolveMonth(Json diagnostic, Json month) async {
+    bool? useAfter;
+    var source = '';
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Disciplina del mese della variazione'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'La variazione decorre dal ${displayDate(month['effective'] as String)}. Consulta il regolamento vigente o una risposta scritta dell’ufficio tributi e indica quale situazione vale per l’intero mese.',
+            ),
+            DropdownButtonFormField<bool>(
+              items: const [
+                DropdownMenuItem(
+                  value: false,
+                  child: Text('Situazione precedente'),
+                ),
+                DropdownMenuItem(
+                  value: true,
+                  child: Text('Situazione successiva'),
+                ),
+              ],
+              onChanged: (value) => useAfter = value,
+            ),
+            input(
+              'Collegamento o estremi del documento',
+              set: (value) => source = value.trim(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              try {
+                if (useAfter == null)
+                  throw StateError(
+                    'Scegli la situazione prevista dalla fonte.',
+                  );
+                await widget.archive.saveMonthlyEvidence(
+                  (diagnostic['subject'] ?? subject) as String,
+                  year,
+                  month['key'] as String,
+                  useAfter!,
+                  source,
+                );
+                if (context.mounted) Navigator.pop(context, true);
+              } catch (error) {
+                if (context.mounted) await showProblem(context, error);
+              }
+            },
+            child: const Text('Salva e ricalcola'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && mounted) await calculate();
   }
 
   Future<void> addPayment() async {

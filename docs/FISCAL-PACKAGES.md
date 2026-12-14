@@ -2,7 +2,7 @@
 
 Il canale dati ufficiale è il ramo `fiscal-rules` di IMU Manager. Il controllo automatico e **Cerca sul GitHub ufficiale** leggono il suo [latest.json](https://raw.githubusercontent.com/ossacolsale/imu-manager/refs/heads/fiscal-rules/latest.json). Lo stesso file può essere importato e verificato offline.
 
-Il pacchetto contiene un payload JSON codificato in Base64, il suo SHA-256 e la firma Ed25519 sui byte del payload. Il payload identifica il progetto `ossacolsale/imu-manager`, il formato `1`, il protocollo del motore `1` e la versione progressiva del pacchetto. La chiave privata del progetto va custodita fuori dal repository. La chiave pubblica è distribuita con l’app.
+Il pacchetto contiene un payload JSON codificato in Base64, il suo SHA-256 e la firma Ed25519 sui byte del payload. Il payload identifica il progetto `ossacolsale/imu-manager`, il formato della busta, il protocollo del motore `1` e la versione progressiva del pacchetto. La chiave privata del progetto va custodita fuori dal repository. La chiave pubblica è distribuita con l’app.
 
 ## Preparare un pacchetto
 
@@ -21,7 +21,13 @@ python3 tools/sign-fiscal-pack.py \
 
 Pubblica `latest.json` e i JSON sorgente revisionati sul ramo dati. Ogni versione ha un solo SHA-256. Se due buste firmate condividono la versione e differiscono per digest, l’app conserva l’evidenza del conflitto e richiede una versione ufficiale successiva. Dopo corruzione si può reinstallare un esemplare firmato integro alla stessa versione. Fino al recupero l’ultimo pacchetto integro è disponibile per simulare. Una politica MEF è obbligatoria per ogni anno dichiarato.
 
-I contributi nel ramo dati sono separati dai pacchetti ufficiali. Il controllo automatico valida i dati proposti senza firmarli. Il canale resta `latest.json` nel formato corrente. Se la crescita richiederà distribuzione per Comune, un nuovo formato dovrà autenticare manifest e singole risorse; i client precedenti rifiuteranno i pacchetti incompatibili. Le correzioni incorporate nella v0.6.0 si applicano anche quando è presente la busta v2 con il digest ufficiale. Una versione pubblicata successiva deve includerle. [Specifiche dei contributi](MUNICIPAL-SCHEMA.md)
+## Passaggio alla v3
+
+La v0.6.0 incorpora il pacchetto v3 nel formato di busta 2 e con schema fiscale 3. I client precedenti rifiutano il formato 2. Una v2 già installata resta leggibile come evidenza storica. L’archivio della v0.6.0 carica almeno la v3 incorporata e l’installatore rifiuta buste con versione inferiore. Dalla v4 il validatore confronta le regole storiche con la base v3. Una variazione a regole storiche, politiche MEF o disciplina nazionale e del ravvedimento richiede un riferimento HTTPS nel campo firmato `revision_source`.
+
+Il payload candidato della v3 è ricavato dai due asset della v0.6.0, con SHA-256 `2bf1c01d498369924c4fed6d164b9d0845b5297c15198d61c2c7d1f0969c00f7`. Il workflow lo allega **privo di firma** alla bozza e ne verifica la corrispondenza con l’impronta incorporata nell’app. Per riprodurlo usa `tools/sign-fiscal-pack.py --prepare --version 3 --rules app/assets/rules.json --mef app/assets/mef_policy.json`. Dopo l’audit usa gli stessi input con `--key` esterna al repository e `--output` per firmare. Verifica che il digest coincida prima di aggiornare `latest.json`. Fino a quel momento il canale pubblico distribuisce la v2.
+
+I contributi nel ramo dati restano separati dai pacchetti ufficiali. Il controllo automatico valida i dati proposti. Revisione, firma e distribuzione sono operazioni separate. [Specifiche dei contributi](MUNICIPAL-SCHEMA.md)
 
 ## Release applicativa
 

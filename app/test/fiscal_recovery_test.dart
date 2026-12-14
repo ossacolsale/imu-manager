@@ -10,6 +10,7 @@ import 'package:imu_manager/native/engine.dart';
 import 'package:imu_manager/storage/fiscal_rules.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test(
     'Firma di prova, conflitto, riparazione e aggiornamento concorrente',
     () async {
@@ -30,14 +31,25 @@ void main() {
           jsonDecode(await File('assets/mef_policy.json').readAsString())
               as Json;
 
-      Future<Uint8List> signed(int version, {Json? mef, String? id}) async {
+      Future<Uint8List> signed(
+        int version, {
+        Json? mef,
+        String? id,
+        bool obsolete = false,
+      }) async {
         final payload = utf8.encode(
           jsonEncode({
             'project': 'ossacolsale/imu-manager',
-            'format': 1,
+            'format': version >= 3 ? 2 : 1,
             'protocol': 1,
             'version': version,
-            'rules': {...rules, if (id != null) 'id': id},
+            'rules': {
+              ...rules,
+              'schema_version': version >= 3 ? 3 : 2,
+              if (id != null) 'id': id,
+              if (obsolete) 'month_rules': [],
+            },
+
             'mef': mef ?? policies,
           }),
         );
@@ -56,7 +68,7 @@ void main() {
       final active = FiscalRules(
         bundle: rules,
         mef: MefPolicy.parse(policies, [2025, 2026]),
-        version: 2,
+        version: bundledFiscalVersion,
       );
       final third = await signed(3);
       final fourth = await signed(4);
@@ -66,7 +78,23 @@ void main() {
         throwsStateError,
       );
       await expectLater(FiscalRuleStore(path).verify(third), throwsStateError);
-      final installed = await first.install(third, active);
+      final pinned = FiscalRules(
+        bundle: rules,
+        mef: active.mef,
+        version: bundledFiscalVersion,
+        integrity: (await first.verify(third)).integrity,
+      );
+      await expectLater(
+        first.install(await signed(2), pinned),
+        throwsStateError,
+      );
+      await expectLater(
+        first.verify(await signed(4, obsolete: true)),
+        throwsStateError,
+      );
+      final installed = await first.install(third, pinned);
+      await File("${first.directory.path}/3.json").writeAsBytes(third);
+
       await Future.wait([
         first.install(fourth, installed),
         second.install(fourth, installed),
