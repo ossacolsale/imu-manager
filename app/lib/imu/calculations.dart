@@ -20,6 +20,8 @@ import 'calculation_report.dart';
 import 'result_grid.dart';
 import 'mef.dart';
 import 'mef_parser.dart';
+import 'municipal_contribution.dart';
+import 'municipal_help.dart';
 import 'advance_mode.dart';
 import 'ravvedimento.dart';
 
@@ -61,6 +63,8 @@ const diagnostics = {
   'missing_rate': 'Manca un’aliquota per la fattispecie locale.',
   'missing_rate_condition':
       'Completa il dato richiesto dal prospetto comunale.',
+  'unverified_rental_contract':
+      'Verifica registrazione e documentazione del contratto a canone concordato.',
   'unknown_farmland_exemption': 'Verifica se il terreno agricolo è esente.',
   'unresolved_mef_rule':
       'Il prospetto MEF richiede una verifica per questa fattispecie.',
@@ -92,6 +96,7 @@ class Calculate extends StatefulWidget {
 }
 
 class _CalculateState extends State<Calculate> {
+  final contributions = <(int, String), MunicipalContribution>{};
   late int year = widget.archive.rules.defaultYear(DateTime.now());
   late String phase = widget.archive.rules.defaultPhase(DateTime.now());
   String? subject;
@@ -241,6 +246,14 @@ class _CalculateState extends State<Calculate> {
             ),
           ],
           if (diagnostic != null) diagnosticTile(diagnostic!),
+          if (contributions.isNotEmpty)
+            ListTile(
+              title: const Text('Simulazione con contributi comunali'),
+              trailing: TextButton(
+                onPressed: busy ? null : () => setState(contributions.clear),
+                child: const Text('Rimuovi contributi'),
+              ),
+            ),
           for (final outcome in outcomes) ...[
             const Divider(),
             if (outcome['saved'] != null)
@@ -355,13 +368,17 @@ class _CalculateState extends State<Calculate> {
   );
 
   Future<void> fix(Json d) async {
-    if (d['rate'] case final Json rate
-        when d['code'] != 'missing_rate_condition') {
+    if (d['rate'] case final Json rate when d['condition'] == null) {
       final result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
-          builder: (_) =>
-              ManualRate(widget.archive, rate['year'] as int, proposal: rate),
+          builder: (_) => ManualRate(
+            widget.archive,
+            rate['year'] as int,
+            proposal: rate,
+            onSimulation: (data) =>
+                contributions[(data.year, data.code)] = data,
+          ),
         ),
       );
       if (result == true && mounted) await calculate();
@@ -462,6 +479,7 @@ class _CalculateState extends State<Calculate> {
             phase == 'saldo' || paymentsConfirmed,
             attempts,
             fiscalRules: active,
+            contributions: contributions.values,
             advanceMode: phase == 'saldo'
                 ? advanceMode ??
                       recommendedAdvanceMode(
@@ -487,7 +505,7 @@ class _CalculateState extends State<Calculate> {
             batch.add({
               'name': name,
               'saved': saved,
-              if (result['unverified_publications'] != null) 'simulation': true,
+              if (isImuSimulation(result)) 'simulation': true,
               'remaining': phase == 'saldo'
                   ? result['ordinary_balance_total_cents']
                   : result['remaining_cents'],
@@ -529,20 +547,50 @@ Future<(Json, Json)> calculateWithMef(
   Map<(int, String), Json> attempts, {
   String? advanceMode,
   FiscalRules? fiscalRules,
+  Iterable<MunicipalContribution> contributions = const [],
 }) async {
   final active = fiscalRules ?? archive.rules;
   final mefSource = archive.mefFor(active);
-  Future<Json> assemble() => archive.assemble(
-    id,
-    year,
-    phase,
-    complete,
-    date,
-    paymentsConfirmed: paymentsConfirmed,
-    advanceMode: advanceMode,
-    fiscalRules: active,
-    acquiredRates: attempts,
-  );
+  Future<Json> assemble() async {
+    final request = await archive.assemble(
+      id,
+      year,
+      phase,
+      complete,
+      date,
+      paymentsConfirmed: paymentsConfirmed,
+      advanceMode: advanceMode,
+      fiscalRules: active,
+      acquiredRates: attempts,
+    );
+    final municipalities = (request['assets'] as List)
+        .cast<Json>()
+        .map((row) => row['comune'])
+        .toSet();
+    for (final data in contributions.where(
+      (data) =>
+          municipalities.contains(data.code) &&
+          [year, year - 1].contains(data.year),
+    )) {
+      request['simulation_only'] = true;
+      request['bundle'] = data.apply(request['bundle'] as Json);
+      final scenarios = (data.document['rates'] as List? ?? [])
+          .cast<Json>()
+          .map((row) => row['scenario'])
+          .toSet();
+      request['rate_reviews'] = (request['rate_reviews'] as List)
+          .cast<Json>()
+          .where(
+            (row) =>
+                row['comune'] != data.code ||
+                row['year'] != data.year ||
+                !scenarios.contains(row['scenario']),
+          )
+          .toList();
+    }
+    return request;
+  }
+
   var request = await assemble();
   var result = await engine('calculate', request);
   while (true) {
@@ -644,10 +692,17 @@ Future<(Json, Json)> calculateWithMef(
 }
 
 class ManualRate extends StatefulWidget {
-  const ManualRate(this.archive, this.year, {super.key, this.proposal});
+  const ManualRate(
+    this.archive,
+    this.year, {
+    super.key,
+    this.proposal,
+    this.onSimulation,
+  });
   final Archive archive;
   final int year;
   final Json? proposal;
+  final ValueChanged<MunicipalContribution>? onSimulation;
   @override
   State<ManualRate> createState() => _ManualRateState();
 }
@@ -823,6 +878,12 @@ class _ManualRateState extends State<ManualRate> {
               icon: const Icon(Icons.refresh),
               label: const Text('Aggiorna i documenti MEF'),
             ),
+          if (widget.proposal != null && comune != null)
+            OutlinedButton.icon(
+              onPressed: busy ? null : municipalHelp,
+              icon: const Icon(Icons.help_outline),
+              label: const Text('Segnala o proponi regole'),
+            ),
           if (officialRate case final int value)
             Text('Aliquota ufficiale ${percent(value)}%')
           else
@@ -949,6 +1010,43 @@ class _ManualRateState extends State<ManualRate> {
     message,
     style: TextStyle(color: Theme.of(context).colorScheme.error),
   );
+
+  Future<void> municipalHelp() async {
+    final code = comune!['code'] as String;
+    final sources = <String>{
+      '${mefIndex(year, code)}',
+      for (final source in [prospectSource, regulationSource].nonNulls)
+        if (Uri.tryParse(source.split(' · ').first)?.scheme == 'https')
+          source.split(' · ').first,
+    };
+    final data = await Navigator.push<MunicipalContribution>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MunicipalHelp(
+          name: comune!['name'] as String,
+          code: code,
+          year: year,
+          gaps: [
+            if (widget.proposal?['mef_condition'] case final String reason)
+              reason,
+            if (widget.proposal?['mef_status'] case final String status)
+              mefMessages[status] ?? 'Verifica la copertura della fattispecie.',
+            if (knownMinimum == null) 'Soglia di versamento da verificare.',
+            if (needsAdvanceRule)
+              'Criterio di rinvio dell’acconto da verificare.',
+            'Regole per ${taxScenarios[scenario] ?? scenario}.',
+          ],
+          sources: sources.toList(),
+          bundle: widget.archive.bundle,
+          allowSimulation: widget.onSimulation != null,
+        ),
+      ),
+    );
+    if (data != null && mounted) {
+      widget.onSimulation?.call(data);
+      Navigator.pop(context, true);
+    }
+  }
 
   Future<void> refreshMef() async {
     setState(() => busy = true);
@@ -1307,7 +1405,7 @@ class _HistoryState extends State<History> {
     ];
     try {
       final result = jsonDecode(calcolo['result'] as String) as Json;
-      if (result['unverified_publications'] != null) {
+      if (isImuSimulation(result)) {
         parts.add('Simulazione');
       } else if (result['detail_version'] == 1) {
         parts.add('Calcolo storico');
@@ -1397,7 +1495,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
   bool get fiscalReady => verified && !registered;
   bool get historicalAssessment =>
       (snapshot['input'] as Json)['revised_assessment'] != true;
-  bool get provisional => result['unverified_publications'] != null;
+  bool get provisional => isImuSimulation(result);
   int get payable =>
       (result['payment_total_cents'] ?? result['remaining_cents']) as int;
   bool busy = false;
@@ -1472,10 +1570,14 @@ class _CalculationDetailState extends State<CalculationDetail> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (provisional)
-            const ListTile(
-              title: Text('Simulazione'),
+            ListTile(
+              title: const Text('Simulazione'),
               subtitle: Text(
-                'Il pagamento richiede la verifica dell’indice MEF dopo il termine di pubblicazione.',
+                result['simulation_only'] == true
+                    ? 'La liquidazione usa un contributo comunale da revisionare.'
+                    : result['fiscal_recovery_pending'] == true
+                    ? 'Ripristina il pacchetto fiscale ufficiale e ricalcola.'
+                    : 'Il pagamento richiede la verifica dei documenti MEF dopo il termine di pubblicazione.',
               ),
             )
           else if (historicalAssessment)
@@ -2087,6 +2189,7 @@ class _CalculationDetailState extends State<CalculationDetail> {
           proposal: {
             ...row,
             'persona': widget.calc['persona'],
+            'calculation_id': widget.calc['id'],
             'phase': installment,
             'due_cents': advance
                 ? row['advance_cents']
@@ -2100,25 +2203,12 @@ class _CalculationDetailState extends State<CalculationDetail> {
     if (saved == true && mounted) setState(() => registered = true);
   }
 
-  Future<bool> f24IsCurrent() async {
-    final snapshot = jsonDecode(widget.calc['request'] as String) as Json;
-    final previous = snapshot['input'] as Json;
-    if (previous['revised_assessment'] != true) return false;
-    final request = await widget.archive.assemble(
-      widget.calc['persona'] as String,
-      widget.calc['year'] as int,
-      widget.calc['phase'] as String,
-      true,
-      DateTime.now(),
-      paymentsConfirmed: previous['payments_confirmed'] == true,
-      advanceMode: previous['advance_mode'] as String?,
-    );
-    final fresh = await engine('calculate', request);
-    return fresh['status'] == 'ok' &&
-        fresh['core'] == result['core'] &&
-        fresh['input_digest'] == result['input_digest'] &&
-        fresh['payment_candidate'] == true;
-  }
+  Future<bool> f24IsCurrent() async =>
+      (await widget.archive.currentCalculation(
+        widget.calc,
+        asOf: DateTime.now(),
+      ))?['payment_candidate'] ==
+      true;
 
   Future<void> copyF24() async {
     setState(() => busy = true);

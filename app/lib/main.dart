@@ -10,6 +10,7 @@ import 'imu/calculations.dart';
 import 'imu/actions_menu.dart';
 import 'imu/civil_input.dart';
 import 'imu/presentation.dart';
+import 'imu/municipal_help.dart';
 import 'imu/ravvedimento.dart';
 import 'people/people.dart';
 import 'reports/batch_f24.dart';
@@ -108,6 +109,7 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
+  late final _appVersion = applicationVersion();
   late Archive archive = widget.archive;
   int selected = 0;
   bool busy = false;
@@ -221,6 +223,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 'assets/brand/wordmark.png',
                 height: 22,
                 excludeFromSemantics: true,
+              ),
+              FutureBuilder(
+                future: _appVersion,
+                builder: (context, snapshot) => snapshot.data == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 12),
+                        child: Text(
+                          'v${snapshot.data}',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
               ),
             ],
           ),

@@ -39,6 +39,14 @@ pub(crate) enum Condition {
     TenantMain,
     FormerMainHome,
     NaturalDisaster,
+    ForceMajeure,
+    AgreedDocumented,
+    ContractRegistered,
+    RetiredCare,
+    ReceptionProvider,
+    EntityOwner,
+    PublicHousing,
+    CommercialWorksZone,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -264,6 +272,24 @@ pub(crate) struct Bundle {
     pub ravvedimento: Option<crate::ravvedimento::Schedule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub farmland_zones: Vec<FarmlandZone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub month_rules: Vec<MonthRule>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MonthRule {
+    pub year: i32,
+    pub comune: String,
+    pub tie: MonthTie,
+    pub source: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MonthTie {
+    Earlier,
+    Later,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -404,6 +430,16 @@ impl Bundle {
                 .collect::<BTreeSet<_>>()
                 .len()
                 != self.farmland_zones.len()
+            || !self.month_rules.iter().all(|rule| {
+                self.years.contains(&rule.year) && code_ok(&rule.comune) && source_ok(&rule.source)
+            })
+            || self
+                .month_rules
+                .iter()
+                .map(|rule| (rule.year, &rule.comune))
+                .collect::<BTreeSet<_>>()
+                .len()
+                != self.month_rules.len()
             || !sort_and_check_rates(&mut self.rates)
         {
             return Err(invalid("bundle"));

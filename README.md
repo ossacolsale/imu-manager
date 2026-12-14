@@ -28,9 +28,13 @@ Installa Rust, Flutter stabile con supporto desktop Linux, CMake, Clang, Ninja, 
 
 In **Persone** puoi cercare, raggruppare o aprire una persona per vedere diritti, quote e periodi sui suoi immobili. Da quella scheda puoi aggiungere un immobile con il titolare preselezionato.
 
+In **Immobili → Registra una variazione** puoi registrare passaggi di quote, cambio di abitazione principale, contratti, diritti, condizioni fiscali e variazioni catastali. Controlla il riepilogo prima di salvare tutti i periodi. [Guida alle funzionalità](docs/FEATURES.md)
+
+Quando mancano dati comunali, il calcolo propone l’integrazione documentata, la segnalazione e il contributo assistito. I contributi verificati automaticamente possono essere provati in simulazione. [Contribuisci alle regole](CONTRIBUTING.md) · [Copertura fiscale](docs/COVERAGE.md)
+
 In **Calcolo** e **Storico** trovi subito acconto, saldo e imposta annuale per immobile. Apri un immobile per vedere i periodi, le quote e le aliquote. **Liquidazione, fonti e riferimenti** mostra detrazioni, soglie, arrotondamenti e versamenti. **Genera F24** è disponibile quando il calcolo è utilizzabile. Da **Altre azioni** puoi esportare il riepilogo PDF, anche con formule e fonti.
 
-**Esporta F24 per gruppo** raccoglie i documenti validi in uno ZIP. Seleziona anno, rata e scadenza. Puoi confermare un F24 **Da pagare** nel calcolo e includere esplicitamente gli F24 con stato sconosciuto. Nel ravvedimento, conferma la delega da pagare per renderla disponibile al gruppo.
+**Esporta F24 per gruppo** raccoglie i documenti validi in uno ZIP. Seleziona anno, rata e scadenza. Puoi confermare un F24 **Da pagare** nel calcolo e includere esplicitamente gli F24 con stato sconosciuto. Per il ravvedimento parti dalla rata di una liquidazione aggiornata e conferma la delega per renderla disponibile al gruppo.
 
 L’app consulta il MEF per codice catastale e anno. Per il saldo verifica che l’indice copra il termine di pubblicazione. Se offline è disponibile solo una copia precedente, l’importo resta una simulazione. Un dubbio su una condizione locale blocca la fattispecie interessata. **Aggiorna i documenti MEF** ripete l’acquisizione. Con Poppler e Tesseract italiano installati, l’app può proporre un passaggio estratto dalle scansioni da verificare sul regolamento.
 

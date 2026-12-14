@@ -9,6 +9,10 @@ on:
         description: Tag di versione esistente
         required: true
         type: string
+      publish:
+        description: Pubblica dopo audit indipendente favorevole
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -186,16 +190,15 @@ jobs:
         shell: pwsh
         run: gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY (Get-ChildItem imu-manager-windows-x64* -File).Name --clobber
 
-  publish:
+  verify:
     needs: [release, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      REPLACES: ${{ needs.release.outputs.replaces }}
     steps:
-      - name: Pubblica la release ufficiale
+      - name: Verifica pacchetti e checksum della bozza
         run: |
           assets="$RUNNER_TEMP/imu-assets"
           mkdir "$assets"
@@ -210,6 +213,18 @@ jobs:
             [[ "${checksum:0:64}" =~ ^[a-f0-9]{64}$ && "${checksum:64}" == "  $name" ]]
             printf '%s  %s\n' "${checksum:0:64}" "$name" | sha256sum --strict --check -
           done
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [release, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPLACES: ${{ needs.release.outputs.replaces }}
+    steps:
+      - name: Pubblica la release verificata
+        run: |
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
           published=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
           [[ "$published" == false ]]

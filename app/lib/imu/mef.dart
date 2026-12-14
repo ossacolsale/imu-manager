@@ -79,8 +79,11 @@ class MefRates {
         (acquired['acquisition_status'] != null &&
             acquired['index_body'] == null))
       return entry;
-    return acquired['status'] == 'effective' &&
-            entry['sha256'] == acquired['sha256']
+    return (acquired['status'] == 'effective' &&
+                entry['sha256'] == acquired['sha256'] ||
+            acquired['status'] == 'carried' &&
+                entry['carry_from'] == acquired['effective_year'] &&
+                entry['sha256'] == acquired['effective_sha256'])
         ? entry
         : null;
   }
@@ -92,6 +95,16 @@ class MefRates {
     return entry != null &&
         today.isAfter(policy[year]!.publishBy) &&
         !DateTime.parse(entry['checked_on'] as String).isAfter(clock());
+  }
+
+  bool definitiveRegulation(Json? regulation, int year, DateTime date) {
+    final checked = DateTime.tryParse('${regulation?['checked_on']}');
+    final limit = policy[year]?.publishBy;
+    return regulation?['verified_for_year'] == year &&
+        regulation?['status'] == 'usable' &&
+        checked != null &&
+        !checked.isAfter(clock()) &&
+        (limit == null || !date.isAfter(limit) || checked.isAfter(limit));
   }
 
   static bool cacheName(String filename) =>
@@ -298,7 +311,6 @@ class MefRates {
           local['parser_version'] == mefParserVersion &&
           (definitive(local, year, today) ||
               (!requireDefinitive && local['rates'] != null))) {
-        if (definitive(local, year, today)) return local;
         return await _withRegulation(client, year, code, local);
       }
       final indexBytes = await _fetch(client, index);
@@ -497,8 +509,12 @@ class MefRates {
     String code,
     Json data,
   ) async {
+    final checkedOn = clock().toIso8601String().substring(0, 10);
+    if (data['regulation_attempted_on'] == checkedOn) {
+      return data;
+    }
     if (data['regulation'] case final Json saved
-        when saved['verified_for_year'] == year &&
+        when definitiveRegulation(saved, year, clock()) &&
             saved['minimum_cents'] is int) {
       return _save(year, code, data);
     }
@@ -518,6 +534,7 @@ class MefRates {
         : regulation;
     return await _save(year, code, {
       ...data,
+      'regulation_attempted_on': checkedOn,
       'regulation': regulationWithEvidence,
       if (data['regulation'] != null &&
           regulationWithEvidence?['minimum_cents'] == null)
@@ -637,7 +654,11 @@ class MefRates {
       return {
         ...evidence,
         'status': minimum == null ? 'partial' : 'usable',
-        if (minimum != null) ...{'verified_for_year': year, ...minimum},
+        if (minimum != null) ...{
+          'verified_for_year': year,
+          'checked_on': clock().toIso8601String().substring(0, 10),
+          ...minimum,
+        },
       };
     }
     return {'status': 'not_published', 'checked': checked};

@@ -691,3 +691,8 @@ class _Exact {
     return '${value ~/ 100}${decimals.isEmpty ? '' : ',$decimals'}%';
   }
 }
+
+bool isImuSimulation(Json result) =>
+    result['unverified_publications'] != null ||
+    result['fiscal_recovery_pending'] == true ||
+    result['simulation_only'] == true;

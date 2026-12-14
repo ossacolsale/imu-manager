@@ -69,11 +69,14 @@ class MefPolicy {
                 final checked = entry['checked_on'];
                 final source = Uri.tryParse('${entry['source']}');
                 final reviews = entry['restrictions'];
+                final reviewedCarry = entry['carry_from'];
                 return checked is! String ||
                     parseDate(checked) != checked ||
                     !DateTime.parse(checked).isAfter(policy.publishBy) ||
                     source?.host != 'www1.finanze.gov.it' ||
                     source?.scheme != 'https' ||
+                    (reviewedCarry != null &&
+                        (reviewedCarry != carry || reviewedCarry is! int)) ||
                     !RegExp(r'^[a-f0-9]{64}$').hasMatch('${entry['sha256']}') ||
                     reviews is! List ||
                     reviews.any(
@@ -92,6 +95,19 @@ class MefPolicy {
                             'building_land',
                           ].contains(r['scenario']) ||
                           r['reason'] is! String ||
+                          (r['condition'] != null &&
+                              ![
+                                'retired_care',
+                                'reception_provider',
+                                'entity_owner',
+                                'public_housing',
+                                'commercial_works_zone',
+                              ].contains(r['condition'])) ||
+                          (r['assimilates_home'] != null &&
+                              (r['assimilates_home'] is! bool ||
+                                  r['condition'] != 'retired_care' ||
+                                  r['scenario'] != 'ordinary' ||
+                                  r['categories'] is! List)) ||
                           (r['categories'] != null &&
                               (r['categories'] is! List ||
                                   (r['categories'] as List).any(
@@ -139,6 +155,7 @@ class MefPolicy {
       }
       policies[year] = policy;
     }
+    if (!policies.keys.toSet().containsAll(years)) invalid();
     return policies;
   }
 }

@@ -81,12 +81,16 @@ Json? parseMefRates(String raw, int year, String town) {
     String reason, {
     List<String>? categories,
     String? excerpt,
+    String? condition,
+    bool assimilatesHome = false,
   }) {
     restrictions.add({
       'scenario': scenario,
       'reason': reason,
       if (categories != null) 'categories': categories,
       if (excerpt != null) 'excerpt': excerpt.trim(),
+      if (condition != null) 'condition': condition,
+      if (assimilatesHome) 'assimilates_home': true,
     });
   }
 
@@ -106,15 +110,15 @@ Json? parseMefRates(String raw, int year, String town) {
     caseSensitive: false,
   ).firstMatch(header);
   if (assimilation?[1]?.toUpperCase() != 'NO') {
-    for (final s in ['ordinary', 'agreed_rent', 'free_rent', 'loan']) {
-      restrict(
-        s,
-        'Assimilazione comunale per anziani o disabili',
-        categories: [
-          for (final n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11]) 'A/$n',
-        ],
-      );
-    }
+    restrict(
+      'ordinary',
+      'Assimilazione comunale per anziani o disabili',
+      condition: 'retired_care',
+      assimilatesHome: assimilation != null,
+      categories: [
+        for (final n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11]) 'A/$n',
+      ],
+    );
   }
 
   final labels = RegExp(

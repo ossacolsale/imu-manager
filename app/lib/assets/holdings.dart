@@ -123,10 +123,29 @@ class _HoldingsState extends State<Holdings> {
   @override
   Widget build(BuildContext context) => PageBody(
     title: 'Immobili',
-    action: FilledButton.icon(
-      onPressed: start,
-      icon: const Icon(Icons.add_home_outlined),
-      label: const Text('Aggiungi immobile'),
+    action: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          onPressed: start,
+          icon: const Icon(Icons.add_home_outlined),
+          label: const Text('Aggiungi immobile'),
+        ),
+        FilledButton.icon(
+          onPressed: () async {
+            final saved = await Navigator.push<bool>(
+              context,
+              MaterialPageRoute(builder: (_) => HoldingChange(widget.archive)),
+            );
+            if (saved == true && mounted) {
+              setState(() => index = widget.archive.propertyIndex());
+            }
+          },
+          icon: const Icon(Icons.history),
+          label: const Text('Registra una variazione'),
+        ),
+      ],
     ),
     child: Panel(
       children: [
@@ -384,18 +403,6 @@ class HoldingDetailState extends State<HoldingDetail> {
                 (t) => t['right_type'] == role,
               ))
                 titleCard(row),
-            if (group.key != 'possible' &&
-                group.value.where((t) => t['valid_to'] == null).length == 2 &&
-                group.value.any(
-                  (t) => t['right_type'] == 'bare' && t['valid_to'] == null,
-                ) &&
-                group.value.any(
-                  (t) => t['right_type'] == 'usufruct' && t['valid_to'] == null,
-                ))
-              TextButton(
-                onPressed: () => consolidate(group.key),
-                child: const Text('Estinzione dell’usufrutto'),
-              ),
           ],
         ),
     ];
@@ -412,11 +419,6 @@ class HoldingDetailState extends State<HoldingDetail> {
           onSelected: propertyAction,
           groups: [
             [
-              const ActionEntry(
-                'history',
-                'Nuova variazione storica',
-                Icons.history,
-              ),
               property['archived'] == 1
                   ? const ActionEntry(
                       'archive',
@@ -452,8 +454,8 @@ class HoldingDetailState extends State<HoldingDetail> {
           ? 'Archiviato · incluso nei calcoli secondo i periodi di possesso.'
           : 'Persone, quote e periodi di possesso.',
       action: FilledButton(
-        onPressed: () => edit(),
-        child: const Text('Aggiungi titolare o periodo'),
+        onPressed: change,
+        child: const Text('Registra una variazione'),
       ),
       child: Column(
         children: [
@@ -467,6 +469,10 @@ class HoldingDetailState extends State<HoldingDetail> {
             },
           ),
           const SizedBox(height: 12),
+          TextButton(
+            onPressed: () => edit(),
+            child: const Text('Aggiungi un titolo già esistente'),
+          ),
           FutureBuilder(
             future: widget.archive.cadastralHistory(
               widget.asset['id'] as String,
@@ -502,58 +508,22 @@ class HoldingDetailState extends State<HoldingDetail> {
     ),
   );
 
-  Future<void> change() async {
-    final periods = await widget.archive.titles(widget.asset['id'] as String);
-    if (!mounted) return;
+  Future<void> change({String? event, String? date}) async {
     final saved = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => HoldingChange(widget.archive, widget.asset, periods),
-      ),
-    );
-    if (saved == true && mounted) setState(() {});
-  }
-
-  Future<void> consolidate(String group) async {
-    final date = await askDate(
-      context,
-      'Data di effetto dell’estinzione',
-      null,
-    );
-    if (date == null || !mounted) return;
-    final confirmation = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Consolidare la piena proprietà?'),
-        content: Text(
-          'Conferma dagli atti che l’usufrutto si estingue dal ${displayDate(date)} e che il nudo proprietario ottiene la piena proprietà sulla stessa quota.',
+        builder: (_) => HoldingChange(
+          widget.archive,
+          asset: property,
+          initialEvent: event,
+          initialDate: date,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Annulla'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Conferma estinzione'),
-          ),
-        ],
       ),
     );
-    if (confirmation != true) return;
-    try {
-      await widget.archive.consolidateUsufruct(property, group, date);
-      if (mounted) saved();
-    } catch (e) {
-      if (mounted) await showProblem(context, e);
-    }
+    if (saved == true && mounted) this.saved();
   }
 
   Future<void> propertyAction(String action) async {
-    if (action == 'history') {
-      await change();
-      return;
-    }
     try {
       if (action == 'name') {
         var label = property['label'] as String;
@@ -622,15 +592,8 @@ class HoldingDetailState extends State<HoldingDetail> {
     }
   }
 
-  Future<void> changeState(Json prior) async {
-    final result = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => CadastralEditor(widget.archive, prior, kind),
-      ),
-    );
-    if (result == true && mounted) saved();
-  }
+  Future<void> changeState(Json prior) =>
+      change(event: 'cadastral', date: prior['valid_from'] as String);
 
   Future<void> edit([Json? previous]) async {
     final result = await Navigator.push<bool>(
@@ -733,22 +696,42 @@ class _HoldingWizardState extends State<HoldingWizard> {
               .firstOrNull?['territory']
           as String?;
 
-  bool asks(String condition) =>
-      widget.fiscalCondition == condition ||
-      (widget.archive.bundle['rates'] as List).cast<Json>().any(
-        (r) =>
-            r['comune'] == asset['comune'] &&
-            (r['year'] == referenceYear ||
-                (r['year'] == referenceYear - 1 &&
-                    (title['valid_from'] as String? ?? '').compareTo(
-                          '$referenceYear-07-01',
-                        ) <
-                        0)) &&
-            (r['category'] == null || r['category'] == asset['category']) &&
-            (r['categories'] == null ||
-                (r['categories'] as List).contains(asset['category'])) &&
-            (r['when'] as List? ?? []).contains(condition),
-      );
+  bool asks(String condition) {
+    if (widget.fiscalCondition == condition) return true;
+    final code = asset['comune'] as String?;
+    final category = asset['category'];
+    final years = {
+      referenceYear,
+      if ((title['valid_from'] as String? ?? '').compareTo(
+            '$referenceYear-07-01',
+          ) <
+          0)
+        referenceYear - 1,
+    };
+    bool applies(Json row) =>
+        (row['category'] == null || row['category'] == category) &&
+        (row['categories'] == null ||
+            (row['categories'] as List).contains(category));
+    return (widget.archive.bundle['rates'] as List).cast<Json>().any(
+          (row) =>
+              row['comune'] == code &&
+              years.contains(row['year']) &&
+              applies(row) &&
+              (row['when'] as List? ?? []).contains(condition),
+        ) ||
+        code != null &&
+            years.any((year) {
+              final rules =
+                  widget.archive.rules.mef[year]?.reviewed(
+                        code,
+                      )?['restrictions']
+                      as List? ??
+                  [];
+              return rules.cast<Json>().any(
+                (row) => row['condition'] == condition && applies(row),
+              );
+            });
+  }
 
   Widget declaration(
     String field,
@@ -1088,6 +1071,13 @@ class _HoldingWizardState extends State<HoldingWizard> {
               for (final field in [
                 'agreed_contract',
                 'tenant_main_confirmed',
+                'contract_registered',
+                'agreed_documented',
+                'reception_provider',
+                'public_housing',
+                'commercial_works_zone',
+                'retired_care',
+                'force_majeure',
                 'former_main_home',
                 'natural_disaster',
               ]) {
@@ -1224,71 +1214,121 @@ class _HoldingWizardState extends State<HoldingWizard> {
                 historicalFact: 'tenant_main',
               ),
           ],
+          if (kind == 'fabbricato' && title['usage'] == 'agreed_rent') ...[
+            declaration('contract_registered', 'Il contratto è registrato?'),
+            declaration(
+              'agreed_documented',
+              'La documentazione per il canone concordato è in regola?',
+              help:
+                  'Verifica la stipula assistita, l’attestazione utilizzabile o la disciplina applicabile al contratto precedente.',
+            ),
+          ],
           if (kind == 'fabbricato' &&
               title['usage'] == 'available' &&
-              facts.contains('uninhabitable')) ...[
-            if (asks('former_main_home'))
-              declaration(
-                'former_main_home',
-                'Prima era la tua abitazione principale o una sua pertinenza?',
-                help:
-                    'Considera solo abitazioni di categoria diversa da A/1, A/8 e A/9.',
-              ),
-            if (asks('natural_disaster'))
-              declaration(
-                'natural_disaster',
-                'L’inagibilità è dovuta a una calamità naturale?',
-              ),
-          ],
-          for (final key in [
-            if (kind == 'fabbricato' && title['usage'] != 'appurtenance') ...[
-              'historic',
-              if (title['usage'] == 'available') ...[
-                'uninhabitable',
-                'occupied_unlawfully',
-                'pension_abroad',
-              ],
-              if (title['usage'] == 'loan') 'qualified_loan',
-            ],
-            'local_special',
-          ])
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(fiscalFacts[key]!),
-              secondary: switch (key) {
-                'qualified_loan' => info(
-                  'Contratto registrato tra genitore e figlio per abitazione principale, con residenza e dimora del comodante nello stesso Comune e rispetto dei limiti sulle abitazioni possedute. A/1, A/8 e A/9 sono escluse.',
-                ),
-                'pension_abroad' => info(
-                  'Una sola abitazione in Italia, non locata né in comodato, posseduta in proprietà o usufrutto. La pensione deve maturare in convenzione internazionale con l’Italia e la residenza deve essere nello Stato estero di assicurazione.',
-                ),
-                'local_special' => info(
-                  'Spunta se trovi una riga specifica nel prospetto, per esempio per accordi locali o categorie. L’app ti chiederà il riferimento e l’aliquota.',
-                ),
-                _ => null,
-              },
-              value: facts.contains(key),
-              onChanged: (v) => setState(() {
-                final updated = facts.toSet();
-                if (v == true) {
-                  updated.add(key);
-                } else {
-                  updated.remove(key);
-                }
-                title['facts'] = updated.toList()..sort();
-                if (key == 'local_special' && v != true)
-                  title.remove('local_case');
-              }),
-            ),
-          if (facts.contains('local_special'))
-            input(
-              'Riferimento alla condizione del prospetto',
-              value: title['local_case'] as String?,
-              required: true,
-              set: (v) => title['local_case'] = v.trim().toLowerCase(),
+              asks('retired_care'))
+            declaration(
+              'retired_care',
+              'È l’unica abitazione non locata di un ricoverato permanente?',
               help:
-                  'Usa il nome breve della riga, ad esempio “immobile storico in centro”.',
+                  'Verifica la residenza anagrafica nell’istituto e i requisiti comunali.',
             ),
+          if (kind == 'fabbricato' &&
+              ['agreed_rent', 'free_rent', 'loan'].contains(title['usage']) &&
+              asks('reception_provider'))
+            declaration(
+              'reception_provider',
+              'L’immobile è concesso a un affidatario di servizi di accoglienza?',
+            ),
+          if (asks('public_housing'))
+            declaration(
+              'public_housing',
+              'È un alloggio pubblico assegnato da un ente di edilizia residenziale?',
+            ),
+          if (asks('commercial_works_zone'))
+            declaration(
+              'commercial_works_zone',
+              'L’attività è in una zona chiusa al traffico per lavori pubblici prolungati?',
+            ),
+          ExpansionTile(
+            title: const Text('Condizioni fiscali particolari'),
+            initiallyExpanded:
+                facts.isNotEmpty || widget.fiscalCondition != null,
+            children: [
+              for (final key in [
+                if (kind == 'fabbricato' &&
+                    title['usage'] != 'appurtenance') ...[
+                  'historic',
+                  if (title['usage'] == 'available') ...[
+                    'uninhabitable',
+                    'occupied_unlawfully',
+                    'pension_abroad',
+                  ],
+                  if (title['usage'] == 'loan') 'qualified_loan',
+                ],
+                'local_special',
+              ])
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(fiscalFacts[key]!),
+                  secondary: switch (key) {
+                    'qualified_loan' => info(
+                      'Contratto registrato tra genitore e figlio per abitazione principale, con residenza e dimora del comodante nello stesso Comune e rispetto dei limiti sulle abitazioni possedute. A/1, A/8 e A/9 sono escluse.',
+                    ),
+                    'pension_abroad' => info(
+                      'Una sola abitazione in Italia, non locata né in comodato, posseduta in proprietà o usufrutto. La pensione deve maturare in convenzione internazionale con l’Italia e la residenza deve essere nello Stato estero di assicurazione.',
+                    ),
+                    'local_special' => info(
+                      'Spunta se trovi una riga specifica nel prospetto, per esempio per accordi locali o categorie. L’app ti chiederà il riferimento e l’aliquota.',
+                    ),
+                    _ => null,
+                  },
+                  value: facts.contains(key),
+                  onChanged: (v) => setState(() {
+                    final updated = facts.toSet();
+                    if (v == true) {
+                      updated.add(key);
+                    } else {
+                      updated.remove(key);
+                    }
+                    title['facts'] = updated.toList()..sort();
+                    if (key == 'local_special' && v != true)
+                      title.remove('local_case');
+                  }),
+                ),
+              if (facts.contains('local_special'))
+                input(
+                  'Riferimento alla condizione del prospetto',
+                  value: title['local_case'] as String?,
+                  required: true,
+                  set: (v) => title['local_case'] = v.trim().toLowerCase(),
+                  help:
+                      'Usa il nome breve della riga, ad esempio “immobile storico in centro”.',
+                ),
+              if (kind == 'fabbricato' &&
+                  title['usage'] == 'available' &&
+                  facts.contains('uninhabitable')) ...[
+                if (asks('former_main_home'))
+                  declaration(
+                    'former_main_home',
+                    'Prima era la tua abitazione principale o una sua pertinenza?',
+                    help:
+                        'Considera solo abitazioni di categoria diversa da A/1, A/8 e A/9.',
+                  ),
+                if (asks('natural_disaster'))
+                  declaration(
+                    'natural_disaster',
+                    'L’inagibilità è dovuta a una calamità naturale?',
+                  ),
+                if (asks('force_majeure'))
+                  declaration(
+                    'force_majeure',
+                    'L’evento è dovuto a forza maggiore?',
+                    help:
+                        'Per esempio un incendio o un’esplosione non imputabile al possessore.',
+                  ),
+              ],
+            ],
+          ),
           if (kind == 'fabbricato' &&
               title['usage'] != 'available' &&
               title['usage_declared'] != true &&

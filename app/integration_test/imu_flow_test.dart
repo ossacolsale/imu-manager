@@ -96,6 +96,8 @@ void main() {
     await tap('Continua');
     await tap('Uso per questo periodo');
     await tap('A disposizione');
+    await tap('È l’unica abitazione non locata di un ricoverato permanente?');
+    await tap('No');
     await tap('Continua');
     await tap('Salva immobile e titolari');
     await tap('Calcolo');
@@ -344,6 +346,7 @@ void main() {
       ...buyerPeriod,
       'usage': 'available',
       'confirmed': 1,
+      'retired_care': false,
     }, replace: buyerPeriod['id'] as String);
     for (final (id, value) in [(personId, 61300), (buyer, 37300)]) {
       final order = await restored.assemble(

@@ -46,9 +46,8 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
           true;
   if (result['status'] != 'ok' ||
       (!preview &&
-          !ravvedimento &&
           (result['payment_candidate'] != true ||
-              result['detail_version'] != 2))) {
+              (!ravvedimento && result['detail_version'] != 2)))) {
     throw StateError('Serve un calcolo fiscalmente verificato.');
   }
   final identity = validatedIdentity(

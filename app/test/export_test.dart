@@ -258,11 +258,13 @@ void main() {
       },
     });
     expect(result['payment_total_cents'], 81100);
-    final file = await telematicF24(result, person, DateTime(2026, 1, 15));
+    expect(() => f24Data(result, person), throwsStateError);
+    final verified = {...result, 'payment_candidate': true};
+    final file = await telematicF24(verified, person, DateTime(2026, 1, 15));
     expect(file[3800 + 1056], 49); // flag ravvedimento del primo rigo EL
     await save('ravvedimento.f24', file);
     await expectLater(
-      Future.sync(() => telematicF24(result, person, DateTime(2026, 1, 16))),
+      Future.sync(() => telematicF24(verified, person, DateTime(2026, 1, 16))),
       throwsStateError,
     );
   });

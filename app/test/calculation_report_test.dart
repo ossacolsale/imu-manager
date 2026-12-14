@@ -23,6 +23,11 @@ void main() {
   };
   final bundle =
       jsonDecode(File('assets/rules.json').readAsStringSync()) as Json;
+  bundle['rates'] = (bundle['rates'] as List)
+      .cast<Json>()
+      .where((rate) => rate['comune'] != 'H501')
+      .toList();
+
   final rates = [
     for (final year in [2025, 2026])
       {

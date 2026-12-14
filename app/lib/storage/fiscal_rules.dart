@@ -13,6 +13,8 @@ import '../native/engine.dart';
 const _project = 'ossacolsale/imu-manager';
 const _publicKey = 'd5ABwiEQJQOdypQGUYUksP0r+gOB+V7Ij1UC+0YaCsQ=';
 const bundledFiscalVersion = 2;
+const bundledFiscalIntegrity =
+    '289671bfaeccdd253c13852f15f4a895baf8d1410540b120fe9938be2d9a51c8';
 final officialRulesUrl = Uri.https(
   'raw.githubusercontent.com',
   '/$_project/refs/heads/fiscal-rules/latest.json',
@@ -71,14 +73,18 @@ class FiscalRules {
 }
 
 class FiscalRuleStore {
-  FiscalRuleStore(Directory root)
-    : directory = Directory(p.join(root.path, 'fiscal-rules'));
+  FiscalRuleStore(Directory root, {SimplePublicKey? verificationKey})
+    : directory = Directory(p.join(root.path, 'fiscal-rules')),
+      _verificationKey = verificationKey;
 
   final Directory directory;
-  Future<void> _installing = Future.value();
+  final SimplePublicKey? _verificationKey;
+  static final _installing = <String, Future<void>>{};
   static const maxBytes = 10 * 1024 * 1024;
   static bool fileName(String name) =>
       RegExp(r'^[1-9][0-9]{0,8}\.json$').hasMatch(name);
+  static bool conflictName(String name) =>
+      RegExp(r'^[1-9][0-9]{0,8}\.conflict$').hasMatch(name);
 
   Future<FiscalRules> verify(Uint8List bytes) async {
     if (bytes.length > maxBytes)
@@ -92,10 +98,12 @@ class FiscalRuleStore {
       }
       final signature = Signature(
         base64Decode(envelope['signature'] as String),
-        publicKey: SimplePublicKey(
-          base64Decode(_publicKey),
-          type: KeyPairType.ed25519,
-        ),
+        publicKey:
+            _verificationKey ??
+            SimplePublicKey(
+              base64Decode(_publicKey),
+              type: KeyPairType.ed25519,
+            ),
       );
       if (!await Ed25519().verify(payload, signature: signature)) {
         throw StateError(
@@ -110,6 +118,13 @@ class FiscalRuleStore {
           version < 1 ||
           version > 999999999) {
         throw StateError('Versione del pacchetto fiscale incompatibile.');
+      }
+      if (version == bundledFiscalVersion &&
+          _verificationKey == null &&
+          digest != bundledFiscalIntegrity) {
+        throw StateError(
+          'Il digest non corrisponde alla versione ufficiale incorporata.',
+        );
       }
       final bundle = document['rules'] as Json;
       if (bundle['calendar'] is! List) {
@@ -155,13 +170,24 @@ class FiscalRuleStore {
     return found..sort((a, b) => version(b).compareTo(version(a)));
   }
 
-  Future<FiscalRules?> latest() async {
-    final latest = (await files()).firstOrNull;
-    if (latest == null) return null;
-    if (await latest.length() > maxBytes)
+  Future<List<File>> backupFiles() async {
+    final packs = await files();
+    return [
+      for (final pack in packs) ...[
+        pack,
+        if (await _conflict(_version(pack)).exists()) _conflict(_version(pack)),
+      ],
+    ];
+  }
+
+  static int _version(File file) =>
+      int.parse(p.basenameWithoutExtension(file.path));
+
+  Future<FiscalRules> _read(File file) async {
+    if (await file.length() > maxBytes)
       throw StateError('Pacchetto fiscale troppo grande.');
-    final pack = await verify(await latest.readAsBytes());
-    if (p.basename(latest.path) != '${pack.version}.json') {
+    final pack = await verify(await file.readAsBytes());
+    if (_version(file) != pack.version) {
       throw StateError(
         'Versione del pacchetto fiscale incoerente con l’archivio.',
       );
@@ -169,9 +195,40 @@ class FiscalRuleStore {
     return pack;
   }
 
+  File _conflict(int version) =>
+      File(p.join(directory.path, '$version.conflict'));
+
+  Future<({FiscalRules? pack, bool recoveryPending})> scan() async {
+    var pending = false;
+    for (final file in await files()) {
+      try {
+        if (await _conflict(_version(file)).exists()) {
+          pending = true;
+          continue;
+        }
+        return (pack: await _read(file), recoveryPending: pending);
+      } on StateError {
+        pending = true;
+      } on FileSystemException {
+        pending = true;
+      }
+    }
+    return (pack: null, recoveryPending: pending);
+  }
+
+  Future<FiscalRules?> latest() async => (await scan()).pack;
+
   Future<FiscalRules> install(Uint8List bytes, FiscalRules active) {
-    final installing = _installing.then((_) => _install(bytes, active));
-    _installing = installing.then<void>((_) {}, onError: (Object _) {});
+    final key = p.normalize(directory.absolute.path);
+    final previous = _installing[key] ?? Future<void>.value();
+    final installing = previous.then((_) => _install(bytes, active));
+    late final Future<void> settled;
+    settled = installing
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() {
+          if (identical(_installing[key], settled)) _installing.remove(key);
+        });
+    _installing[key] = settled;
     return installing;
   }
 
@@ -189,18 +246,39 @@ class FiscalRuleStore {
     try {
       await lock.lock(FileLock.blockingExclusive);
       final highest = (await files()).firstOrNull;
-      final highestVersion = highest == null
-          ? 0
-          : int.parse(p.basenameWithoutExtension(highest.path));
-      if (pack.version <= active.version || pack.version <= highestVersion) {
+      final highestVersion = highest == null ? 0 : _version(highest);
+      if (pack.version < active.version || pack.version < highestVersion) {
         throw StateError('Questo aggiornamento è già installato o superato.');
       }
-      FiscalRules? current;
-      try {
-        current = await latest();
-      } on StateError {
-        // The version floor still includes any damaged file.
+      final conflict = _conflict(pack.version);
+      if (await conflict.exists()) {
+        throw StateError(
+          'Versione in conflitto. Serve una versione ufficiale successiva.',
+        );
       }
+      if (highest != null && pack.version == highestVersion) {
+        FiscalRules? installed;
+        try {
+          installed = await _read(highest);
+        } on StateError {
+          // A verified copy may repair the file at the version floor.
+        }
+        if (installed != null) {
+          if (pack.integrity == installed.integrity) return installed;
+          await conflict.writeAsBytes(bytes, flush: true);
+          throw StateError(
+            'Due pacchetti fiscali dichiarano la stessa versione.',
+          );
+        }
+      } else if (pack.version == active.version) {
+        if (pack.integrity != active.integrity) {
+          throw StateError(
+            'Due pacchetti fiscali dichiarano la stessa versione.',
+          );
+        }
+        return active;
+      }
+      final current = await latest();
       if (current != null && !pack.years.toSet().containsAll(current.years)) {
         throw StateError('L’aggiornamento non conserva le annualità attive.');
       }

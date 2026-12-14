@@ -9,7 +9,7 @@ mod ravvedimento;
 mod rules;
 use rules::{
     merge_minimum, rate_issue, sort_and_check_rates, Bundle, Condition, Effect, Fact, Kind,
-    Minimum, Rate, Rates, Scenario, Territory, Use,
+    Minimum, MonthTie, Rate, Rates, Scenario, Territory, Use,
 };
 
 type Result<T> = std::result::Result<T, Value>;
@@ -118,6 +118,10 @@ struct Request {
     payments: Vec<Payment>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     revised_assessment: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fiscal_recovery_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    simulation_only: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     unverified_publications: BTreeSet<(i32, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -137,6 +141,10 @@ struct RateReview {
     categories: Option<Vec<String>>,
     reason: String,
     source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    condition: Option<Condition>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    assimilates_home: bool,
 }
 
 impl Request {
@@ -148,16 +156,22 @@ impl Request {
         year: i32,
     ) -> Result<Option<(&'a Rate, bool, Minimum)>> {
         if let Some(review) = self.rate_reviews.iter().find(|r| {
-            r.year == year
+            !r.assimilates_home
+                && r.year == year
                 && r.comune == asset.comune
                 && r.scenario.is_none_or(|s| s == scenario)
                 && r.categories
                     .as_ref()
                     .is_none_or(|c| c.contains(&asset.category))
+                && r.condition
+                    .is_none_or(|condition| asset.conditions.get(&condition) != Some(&false))
         }) {
             let mut issue = rate_issue("unresolved_mef_rule", asset, scenario, year);
             issue["diagnostic"]["rate"]["mef_condition"] = json!(review.reason);
             issue["diagnostic"]["rate"]["mef_source"] = json!(review.source);
+            if let Some(condition) = review.condition {
+                issue["diagnostic"]["condition"] = json!(condition);
+            }
             return Err(issue);
         }
         rates.find(asset, scenario, year)
@@ -247,7 +261,7 @@ struct Amounts<'a> {
 
 type Key<'a> = (&'a str, &'static str);
 type Ledger<'a> = BTreeMap<Key<'a>, Amounts<'a>>;
-type Month<'a> = (&'a Asset, u32, Rational, bool);
+type Month<'a> = (&'a Asset, u32, Rational, bool, Option<&'a str>);
 
 fn taxable_right(a: &Asset) -> bool {
     matches!(
@@ -347,6 +361,7 @@ fn months(req: &Request) -> Result<Vec<Month<'_>>> {
             let mut lower = ratio(0, 1);
             let mut effective = ratio(0, 1);
             let mut representative = None;
+            let mut month_source = None;
             let mut changed = false;
             for upper in levels {
                 // A step changes only the portion above the common share.
@@ -384,15 +399,45 @@ fn months(req: &Request) -> Result<Vec<Month<'_>>> {
                         return Err(blocked("transfer_tie", "period", Some(id)));
                     }
                 }
-                let basis = *representative.get_or_insert(first);
-                if band.iter().any(|a| !same_terms(basis, a)) {
+                let mut basis = first;
+                if band.iter().any(|a| !same_terms(first, a)) {
+                    let Some(rule) = req
+                        .bundle
+                        .month_rules
+                        .iter()
+                        .find(|rule| rule.year == req.year && rule.comune == first.comune)
+                    else {
+                        return Err(blocked("intra_month_change", "period", Some(id)));
+                    };
+                    if held != length
+                        || band.len() != 2
+                        || first.right != last.right
+                        || first.comune != last.comune
+                        || first.kind != last.kind
+                        || share(first) != share(last)
+                        || first.transfer_out
+                        || last.transfer_in
+                        || first.unknown_basis
+                        || last.unknown_basis
+                    {
+                        return Err(blocked("intra_month_change", "period", Some(id)));
+                    }
+                    let earlier = (last.from - start).num_days() * 2;
+                    if earlier < length
+                        || (earlier == length && matches!(rule.tie, MonthTie::Later))
+                    {
+                        basis = last;
+                    }
+                    month_source = Some(rule.source.as_str());
+                }
+                if !same_terms(*representative.get_or_insert(basis), basis) {
                     return Err(blocked("intra_month_change", "period", Some(id)));
                 }
                 changed |= band.iter().any(|a| a.changed);
                 effective += width;
             }
             if let Some(first) = representative {
-                if let Some((old, _, sum, was_changed)) = months.get_mut(&(id, month)) {
+                if let Some((old, _, sum, was_changed, source)) = months.get_mut(&(id, month)) {
                     if !same_terms(old, first) {
                         return Err(blocked("intra_month_change", "period", Some(id)));
                     }
@@ -401,8 +446,12 @@ fn months(req: &Request) -> Result<Vec<Month<'_>>> {
                         return Err(blocked("overlapping_periods", "period", Some(id)));
                     }
                     *was_changed |= changed;
+                    *source = source.or(month_source);
                 } else {
-                    months.insert((id, month), (first, month, effective, changed));
+                    months.insert(
+                        (id, month),
+                        (first, month, effective, changed, month_source),
+                    );
                 }
             }
         }
@@ -480,17 +529,38 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
     let mut homes = BTreeMap::new();
     let mut links = BTreeSet::new();
     let mut pension_home = None;
-    for &(a, m, _, _) in months {
+    for &(a, m, _, _, _) in months {
         if a.usage == Some(Use::MainHome) && homes.insert(m, a).is_some() {
             return Err(blocked("overlapping_main_homes", "usage", Some(&a.id)));
         }
     }
-    for &(a, m, ref share, changed) in months {
+    for &(a, m, ref share, changed, month_source) in months {
         let at = Some(a.id.as_str());
         if a.unknown_basis {
             return Err(blocked("unknown_basis", "category", at));
         }
         let usage = a.usage.ok_or_else(|| blocked("missing_use", "usage", at))?;
+        if req.revised_assessment && usage == Use::AgreedRent {
+            if a.conditions.get(&Condition::AgreedArt2) == Some(&true)
+                && a.conditions.get(&Condition::StudentContract) == Some(&true)
+            {
+                return Err(blocked("benefit_conflict", "usage", at));
+            }
+            for condition in [Condition::AgreedDocumented, Condition::ContractRegistered] {
+                if a.conditions.get(&condition) != Some(&true) {
+                    let mut issue = blocked("unverified_rental_contract", "usage", at);
+                    issue["diagnostic"]["condition"] = json!(condition);
+                    issue["diagnostic"]["condition_state"] =
+                        json!(if a.conditions.get(&condition) == Some(&false) {
+                            "excluded"
+                        } else {
+                            "unknown"
+                        });
+                    issue["diagnostic"]["period_id"] = json!(a.period_id);
+                    return Err(issue);
+                }
+            }
+        }
         if !a.circumstances_confirmed && !(req.revised_assessment && a.kind == Kind::Terreno) {
             return Err(blocked("unknown_circumstances", "usage", at));
         }
@@ -529,11 +599,55 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
             .base(a, req.year)
             .ok_or_else(|| blocked("unsupported_case", "category", at))?;
         let mut rules = vec![(base.id.as_str(), base.source.as_str())];
+        if let Some(source) = month_source {
+            rules.push(("local.non_transfer_month", source));
+        }
         let mut local = if let Some(h) = home {
             eligible_local(Use::MainHome, h)?
         } else {
             eligible_local(usage, a)?
         };
+        if let Some(review) = req.rate_reviews.iter().find(|r| {
+            usage == Use::Available
+                && r.assimilates_home
+                && r.condition == Some(Condition::RetiredCare)
+                && r.year == req.year
+                && r.comune == a.comune
+                && r.categories
+                    .as_ref()
+                    .is_some_and(|c| c.contains(&a.category))
+        }) {
+            match a.conditions.get(&Condition::RetiredCare) {
+                Some(false) => {}
+                None if homes.contains_key(&m) => {}
+                Some(true)
+                    if matches!(
+                        a.category.as_str(),
+                        "A/2" | "A/3" | "A/4" | "A/5" | "A/6" | "A/7" | "A/11"
+                    ) =>
+                {
+                    if homes.contains_key(&m)
+                        || req.assets.iter().any(|other| {
+                            other.id != a.id
+                                && other.conditions.get(&Condition::RetiredCare) == Some(&true)
+                                && other.from < a.until.unwrap_or(NaiveDate::MAX)
+                                && a.from < other.until.unwrap_or(NaiveDate::MAX)
+                        })
+                    {
+                        return Err(blocked("benefit_conflict", "usage", at));
+                    }
+                    local = None;
+                    rules.push(("local.retired_care", &review.source));
+                }
+                _ => {
+                    let mut issue = blocked("unresolved_mef_rule", "usage", at);
+                    issue["diagnostic"]["condition"] = json!(Condition::RetiredCare);
+                    issue["diagnostic"]["source"] = json!(review.source);
+                    issue["diagnostic"]["period_id"] = json!(a.period_id);
+                    return Err(issue);
+                }
+            }
+        }
         let mut basis_percent = 100i64;
         let mut tax_percent = 100;
         if req.revised_assessment
@@ -545,14 +659,25 @@ fn assess<'a>(req: &'a Request, months: &[Month<'a>]) -> Result<Vec<Assessed<'a>
                 .farmland_zones
                 .iter()
                 .find(|z| z.year == req.year && z.comune == a.comune);
-            let exempt = match zone.map(|z| z.territory) {
-                Some(Territory::Entire) => Some(true),
-                Some(Territory::Partial) => match (a.inside_farmland_zone, a.farmland_exemption) {
-                    (Some(true), _) | (_, Some(true)) => Some(true),
-                    (Some(false), Some(false)) => Some(false),
-                    _ => None,
-                },
-                Some(Territory::Outside) | None => a.farmland_exemption,
+            let exempt = if a.farmland_exemption == Some(true) {
+                Some(true)
+            } else {
+                match zone.map(|z| z.territory) {
+                    Some(Territory::Entire) => Some(true),
+                    Some(Territory::Partial) => {
+                        match (a.inside_farmland_zone, a.farmland_exemption) {
+                            (Some(true), _) => Some(true),
+                            (Some(false), Some(false)) => Some(false),
+                            _ => None,
+                        }
+                    }
+                    Some(Territory::Outside) | None => {
+                        match (a.inside_farmland_zone, a.farmland_exemption) {
+                            (Some(true), _) => None,
+                            (_, other) => other,
+                        }
+                    }
+                }
             };
             if exempt == Some(true) {
                 local = None;
@@ -996,7 +1121,10 @@ fn calculate(mut req: Request) -> Result<Value> {
                 })
         })
         .collect();
-    let mut payment_ready = req.operation != Operation::Annual && pending_publication.is_empty();
+    let mut payment_ready = req.operation != Operation::Annual
+        && pending_publication.is_empty()
+        && !req.fiscal_recovery_pending
+        && !req.simulation_only;
     for (comune, tributo) in keys {
         let current = ledger.annual.get(&(comune, tributo));
         let prior = ledger.advance.get(&(comune, tributo));
@@ -1143,12 +1271,24 @@ fn calculate(mut req: Request) -> Result<Value> {
         } else {
             remaining
         };
-        let candidate = pending_publication.is_empty()
+        let debt_verified = !req.fiscal_recovery_pending
+            && !req.simulation_only
+            && !pending_publication.iter().any(|e| e.1 == comune)
             && count <= 99
+            && !unallocated
+            && !missing
+            && match req.operation {
+                Operation::Acconto => {
+                    paid == paid_advance && (paid_advance == 0 || req.payments_confirmed)
+                }
+                Operation::Saldo => regular || req.payments_confirmed,
+                Operation::Annual => false,
+            };
+        let candidate = debt_verified
+            && pending_publication.is_empty()
             && count > 0
             && payable % 100 == 0
             && payable <= 999999999
-            && !unallocated
             && !(unallocated_advance && paid_advance > advance && paid_advance > timely)
             && req.as_of.year() == req.year
             && match req.operation {
@@ -1186,6 +1326,7 @@ fn calculate(mut req: Request) -> Result<Value> {
             "beneficiary":if tributo=="3925" {"stato"} else {"comune"},
             "annual_cents":(req.operation!=Operation::Acconto).then_some(annual),
             "advance_cents":(!missing_rate && req.operation!=Operation::Annual).then_some(advance),
+            "debt_verified":debt_verified,
             "threshold_review":threshold_review,
             "due_cents":due,"paid_cents":matched_paid,"remaining_cents":remaining,"excess_cents":(matched_paid-due).max(0),
             "advance_shortage_cents":shortage,"advance_outstanding_cents":outstanding_advance,
@@ -1216,7 +1357,7 @@ fn calculate(mut req: Request) -> Result<Value> {
         "bundle_digest":digest(&req.bundle),"year":req.year,"operation":req.operation,"as_of":req.as_of,
         "rows":rows,"trace":ledger.trace,"remaining_cents":total,"detail_version":if req.revised_assessment {2} else {1},
         "advance_mode":req.advance_mode,
-        "ordinary_balance_total_cents":if req.operation==Operation::Saldo {ordinary_total} else {None},"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,
+        "ordinary_balance_total_cents":if req.operation==Operation::Saldo {ordinary_total} else {None},"payment_total_cents":payment_total,"payment_candidate":payment_ready && payment_total>0,"payment_ready":payment_ready,
         "rounding_source":req.bundle.rounding_source,"installments_source":req.bundle.installments_source,
         "prior_rate_diagnostic":ledger.prior_issue,"threshold_diagnostic":threshold_issue});
     if req.bundle.calendar.is_some() {
@@ -1225,6 +1366,12 @@ fn calculate(mut req: Request) -> Result<Value> {
     }
     if !pending_publication.is_empty() {
         result["unverified_publications"] = json!(pending_publication);
+    }
+    if req.fiscal_recovery_pending {
+        result["fiscal_recovery_pending"] = json!(true);
+    }
+    if req.simulation_only {
+        result["simulation_only"] = json!(true);
     }
     Ok(result)
 }

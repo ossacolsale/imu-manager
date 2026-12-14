@@ -120,6 +120,8 @@ Future<Uint8List> analytical(
         pw.Text(
           "${person['first']} ${person['last']}   •   ${report.phase}   •   ${report.date}",
         ),
+        if (isImuSimulation(result))
+          pw.Text('Simulazione · importi da verificare prima del pagamento'),
         header('Importi per immobile in euro'),
         pw.Table(
           columnWidths: widths,

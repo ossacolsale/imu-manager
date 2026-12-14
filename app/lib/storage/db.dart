@@ -14,6 +14,8 @@ import '../imu/mef.dart';
 import '../imu/mef_policy.dart';
 import 'fiscal_rules.dart';
 import '../assets/shares.dart';
+import '../assets/variations.dart';
+import '../civil_date.dart' show parseDate;
 import '../people/identity.dart';
 import '../people/iban.dart';
 
@@ -208,6 +210,7 @@ class Archive {
     this._public,
     this._rules,
     this.bundledMef,
+    this.fiscalRecoveryPending,
   );
 
   final Directory root;
@@ -228,12 +231,20 @@ class Archive {
   FiscalRules _rules;
   FiscalRules get rules => _rules;
   Json get bundle => _rules.bundle;
+  bool fiscalRecoveryPending;
 
   Future<void> installFiscalRules(Uint8List bytes) async {
-    final updated = await fiscalStore.install(bytes, _rules);
-    if (updated.version > _rules.version) {
-      _rules = updated;
+    try {
+      final updated = await fiscalStore.install(bytes, _rules);
+      if (updated.version < _rules.version) return;
+      if (updated.version != bundledFiscalVersion) _rules = updated;
+      fiscalRecoveryPending = false;
       _mef = _openMef();
+    } on StateError {
+      if ((await fiscalStore.scan()).recoveryPending) {
+        fiscalRecoveryPending = true;
+      }
+      rethrow;
     }
   }
 
@@ -310,7 +321,8 @@ class Archive {
     if (bytes == null || _closed) return null;
     final remote = await fiscalStore.verify(bytes);
     final previousVersion = rules.version;
-    if (remote.version > previousVersion &&
+    final wasRecovering = fiscalRecoveryPending;
+    if (remote.version >= previousVersion &&
         (!automatic || await automaticFiscalUpdates())) {
       await installFiscalRules(bytes);
     }
@@ -320,7 +332,10 @@ class Archive {
         [now.toUtc().toIso8601String()],
       );
     }
-    return rules.version > previousVersion ? rules : null;
+    return rules.version > previousVersion ||
+            (wasRecovering && !fiscalRecoveryPending)
+        ? rules
+        : null;
   }
 
   final Directory location;
@@ -419,26 +434,36 @@ class Archive {
         (bundled['years'] as List).cast<int>(),
       );
       FiscalRules? updated;
+      var recoveryPending = false;
       try {
-        updated = await FiscalRuleStore(location).latest();
-      } on StateError {
-        // A damaged download cannot make the private archive inaccessible.
+        final selection = await FiscalRuleStore(location).scan();
+        updated = selection.pack;
+        recoveryPending = selection.recoveryPending;
+        if (updated != null &&
+            !updated.years.toSet().containsAll(
+              (bundled['years'] as List).cast<int>(),
+            )) {
+          updated = null;
+          recoveryPending = true;
+        }
       } on FileSystemException {
-        // The embedded package is still available.
+        recoveryPending = true;
       }
       return Archive._(
         root,
         location,
         private,
         public,
-        updated != null && updated.version >= bundledFiscalVersion
+        updated != null && updated.version > bundledFiscalVersion
             ? updated
             : FiscalRules(
                 bundle: bundled,
                 mef: bundledMef,
                 version: bundledFiscalVersion,
+                integrity: bundledFiscalIntegrity,
               ),
         bundledMef,
+        recoveryPending,
       );
     } catch (_) {
       await public.close();
@@ -874,12 +899,13 @@ class Archive {
     String annotation, {
     String event = 'unknown',
     Json? values,
+    String? effective,
   }) async {
     final from = event == 'edit'
         ? prior['valid_from'] as String
         : event == 'annual'
         ? '${int.parse(annotation.substring(0, 4)) + 1}-01-01'
-        : annotation;
+        : effective ?? annotation;
     final start = prior['valid_from'] as String;
     final end = prior['valid_to'] as String?;
     if (from.compareTo(start) < 0 ||
@@ -955,6 +981,261 @@ class Archive {
   Future<List<Json>> titlesForPerson(String persona) =>
       _titles('t.persona', persona);
 
+  Future<List<TitleVariation>> planMainHome({
+    required Json home,
+    required List<Json> appurtenances,
+    required Map<String, ({String residence, String dwelling})> dates,
+    required Map<String, String> previousUses,
+    int? occupants,
+    List<String> included = const [],
+  }) async {
+    final propertiesById = {for (final p in await properties()) p['id']: p};
+    final homeId = home['id'];
+    const categories = {'C/2', 'C/6', 'C/7'};
+    if (dates.isEmpty ||
+        home['kind'] != 'fabbricato' ||
+        included.toSet().length != included.length ||
+        !categories.containsAll(included)) {
+      throw StateError('Scegli una nuova abitazione e i soggetti interessati.');
+    }
+    final plan = <TitleVariation>[];
+    for (final entry in dates.entries) {
+      final (residence: residence, dwelling: dwelling) = entry.value;
+      final first = residence.compareTo(dwelling) < 0 ? residence : dwelling;
+      final last = residence.compareTo(dwelling) > 0 ? residence : dwelling;
+      final positions = await titlesForPerson(entry.key);
+      Future<Json?> state(Json asset) async => (await cadastralHistory(
+        asset['id'] as String,
+      )).where((row) => activeOn(row, last)).firstOrNull;
+      Json position(Json asset) {
+        final matching = positions.where(
+          (row) =>
+              row['bene'] == asset['id'] &&
+              activeOn(row, last) &&
+              [
+                'ownership',
+                'usufruct',
+                'habitation',
+                'use',
+                'surface',
+                'emphyteusis',
+              ].contains(row['right_type']),
+        );
+        if (matching.length != 1) {
+          throw StateError(
+            'Verifica il diritto di ${entry.key == positions.firstOrNull?['persona'] ? "${positions.first['first']} ${positions.first['last']}" : "ciascun soggetto"} su ${asset['label']}.',
+          );
+        }
+        return matching.single;
+      }
+
+      final category = (await state(home))?['category'];
+      if (![
+        'A/1',
+        'A/2',
+        'A/3',
+        'A/4',
+        'A/5',
+        'A/6',
+        'A/7',
+        'A/8',
+        'A/9',
+        'A/11',
+      ].contains(category)) {
+        throw StateError(
+          'Alla decorrenza serve una categoria catastale abitativa.',
+        );
+      }
+      if (['A/1', 'A/8', 'A/9'].contains(category) &&
+          (occupants == null || occupants < dates.length || occupants > 100)) {
+        throw StateError(
+          'Indica quanti soggetti passivi vi risiedono e dimorano.',
+        );
+      }
+      final usedCategories = included.toSet();
+      for (final property in appurtenances) {
+        final info = await state(property);
+        final type = info?['category'];
+        if (!categories.contains(type) ||
+            !usedCategories.add(type as String) ||
+            info?['comune'] != (await state(home))?['comune']) {
+          throw StateError(
+            'Verifica Comune e limite di una pertinenza per C/2, C/6 e C/7.',
+          );
+        }
+        plan.add(
+          reviseTitle(property, position(property), {
+            'usage': 'appurtenance',
+            'main_home': homeId,
+            'usage_declared': true,
+          }, last),
+        );
+      }
+      final newPosition = position(home);
+      plan.add(
+        reviseTitle(home, newPosition, {
+          'usage': 'main_home',
+          'main_home': null,
+          'included_appurtenances': included,
+          'occupants': occupants,
+          'residence_date': residence,
+          'dwelling_date': dwelling,
+          'confirmed': 1,
+          'usage_declared': true,
+        }, last),
+      );
+      final formerHomes = positions
+          .where(
+            (row) =>
+                row['usage'] == 'main_home' &&
+                row['bene'] != homeId &&
+                activeOn(row, first),
+          )
+          .map((row) => row['bene'])
+          .toSet();
+      final selected = {
+        homeId,
+        for (final property in appurtenances) property['id'],
+      };
+      for (final row in positions.where(
+        (row) =>
+            activeOn(row, first) &&
+            (formerHomes.contains(row['bene']) && row['usage'] == 'main_home' ||
+                formerHomes.contains(row['main_home']) &&
+                    row['usage'] == 'appurtenance'),
+      )) {
+        final property = propertiesById[row['bene']]!;
+        if (selected.contains(row['bene'])) {
+          if (first != last) {
+            throw StateError(
+              'Una pertinenza compare nella vecchia e nella nuova abitazione con date diverse. Registra prima la cessazione.',
+            );
+          }
+          continue;
+        }
+        final nextUse = previousUses[row['id']];
+        if (![
+          'available',
+          'free_rent',
+          'agreed_rent',
+          'loan',
+          'other',
+        ].contains(nextUse)) {
+          throw StateError(
+            'Indica la destinazione successiva di ${property['label']}.',
+          );
+        }
+        plan.add(
+          reviseTitle(property, row, {
+            'usage': nextUse,
+            'main_home': null,
+            'included_appurtenances': <String>[],
+            'occupants': null,
+            'confirmed': nextUse == 'available' ? 1 : 0,
+            'usage_declared': nextUse == 'available',
+            if (first == last && nextUse == 'available') 'retired_care': false,
+          }, first),
+        );
+      }
+    }
+    return plan;
+  }
+
+  Future<void> registerVariations({
+    required String event,
+    required String eventDate,
+    List<TitleVariation> titles = const [],
+    List<CadastralVariation> cadastral = const [],
+  }) => _private.transaction(() async {
+    if (parseDate(eventDate) != eventDate ||
+        (titles.isEmpty && cadastral.isEmpty)) {
+      throw StateError('Indica la data dell’evento e almeno una variazione.');
+    }
+    final titleIds = <String>{};
+    final stateIds = <String>{};
+    final transfer = ['sale', 'donation', 'inheritance'].contains(event);
+    final now = stamp();
+    for (final item in titles) {
+      final asset = item.asset['id'];
+      final before = item.before;
+      final date = item.effective;
+      if (asset is! String ||
+          parseDate(date) != date ||
+          (transfer && date != eventDate) ||
+          (before == null && item.after == null)) {
+        throw StateError('Controlla l’immobile e le date della variazione.');
+      }
+      if (before == null) continue;
+      if (before['bene'] != asset ||
+          !activeOn(before, date) ||
+          !titleIds.add(before['id'] as String)) {
+        throw StateError(
+          'Una posizione compare più volte o non è valida alla decorrenza.',
+        );
+      }
+      if (before['valid_from'] == date) {
+        final count = await _private.customUpdate(
+          'UPDATE titolo SET superseded=?,updated=?,revision=revision+1 '
+          'WHERE id=? AND bene=? AND superseded IS NULL AND tombstone=0',
+          variables: [now, now, before['id'], asset].map(Variable.new).toList(),
+        );
+        if (count != 1) throw StateError('Il periodo è già cambiato.');
+      } else {
+        await saveHolding(item.asset, {
+          ...before,
+          'valid_to': date,
+          'transfer_out': item.transferOut,
+          if (item.transferOut) ...{
+            'legal_event': event,
+            'legal_date': eventDate,
+            if (before['changed'] == 1 || item.after?['changed'] == 1)
+              'changed': 1,
+          },
+        }, replace: before['id'] as String);
+      }
+    }
+    for (final item in titles) {
+      final next = item.after;
+      if (next == null) continue;
+      if (next['complement_group'] != null &&
+          complementOf(next['right_type'] as String?) == null) {
+        throw StateError(
+          'Il diritto è collegato. Registra anche la variazione del diritto complementare.',
+        );
+      }
+      await saveHolding(item.asset, {
+        ...next,
+        'legal_event': event,
+        'legal_date': eventDate,
+        'valid_from': item.effective,
+        'transfer_in':
+            transfer && !item.transferOut && next['transfer_in'] == true,
+        if (item.before?['valid_from'] != item.effective) ...{
+          'start_unspecified': false,
+          'known_from': null,
+        },
+      });
+    }
+    for (final item in cadastral) {
+      final prior = item.before;
+      final next = item.after;
+      if (!stateIds.add(prior['id'] as String) ||
+          (item.effective != null &&
+              parseDate(item.effective!) != item.effective)) {
+        throw StateError('Controlla visure e decorrenze.');
+      }
+      await changeCadastral(
+        prior,
+        next['category'] as String,
+        next['income_cents'] as int,
+        eventDate,
+        event: item.event,
+        values: next,
+        effective: item.effective,
+      );
+    }
+  });
+
   Future<List<Json>> _titles(String field, String id) async {
     final rows = await _private.rows(
       '''
@@ -970,34 +1251,6 @@ class Archive {
     return rows;
   }
 
-  Future<void> changeHolding(
-    Json asset,
-    Json prior,
-    String date,
-    Json next,
-    String event,
-  ) => _private.transaction(() async {
-    final start = prior['valid_from'] as String;
-    final end = prior['valid_to'] as String?;
-    if (date.compareTo(start) <= 0 ||
-        (end != null && date.compareTo(end) >= 0)) {
-      throw StateError('Scegli una data interna al periodo da modificare.');
-    }
-    await saveHolding(asset, {
-      ...prior,
-      'valid_to': date,
-      'transfer_out': false,
-    }, replace: prior['id'] as String);
-    await saveHolding(asset, {
-      ...prior,
-      ...next,
-      'valid_from': date,
-      'transfer_in': false,
-      'legal_event': event,
-      'legal_date': date,
-    });
-  });
-
   Future<void> transferHolding(
     Json asset,
     Json prior,
@@ -1007,120 +1260,30 @@ class Archive {
     int d,
     String event, {
     bool changed = false,
-  }) => _private.transaction(() async {
-    final start = prior['valid_from'] as String;
-    final end = prior['valid_to'] as String?;
-    if (buyer == prior['persona'] ||
-        d < 1 ||
-        n < 1 ||
-        date.compareTo(start) <= 0 ||
-        (end != null && date.compareTo(end) >= 0) ||
-        prior['right_type'] == 'bare') {
-      throw StateError(
-        'Verifica titolare, diritto, quota e data di trasferimento.',
-      );
-    }
-    (int, int) fraction(BigInt numerator, BigInt denominator) {
-      final gcd = numerator.gcd(denominator);
-      final a = numerator ~/ gcd;
-      final b = denominator ~/ gcd;
-      if (a < BigInt.zero || a > b || b > BigInt.from(0xFFFFFFFF)) {
-        throw StateError('La quota risultante non è rappresentabile.');
-      }
-      return (a.toInt(), b.toInt());
-    }
+  }) async {
+    if (d < 1) throw StateError('Il denominatore deve essere positivo.');
+    final assetId = asset['id'] as String;
+    final plan = planTransfers(
+      [
+        (
+          asset: asset,
+          seller: prior,
+          buyer: buyer,
+          share: Share(BigInt.from(n), BigInt.from(d)),
+        ),
+      ],
+      {assetId: await titles(assetId)},
+      date,
+      changed: changed,
+    );
+    await registerVariations(event: event, eventDate: date, titles: plan);
+  }
 
-    final sn = BigInt.from(prior['numerator'] as int);
-    final sd = BigInt.from(prior['denominator'] as int);
-    final tn = BigInt.from(n);
-    final td = BigInt.from(d);
-    final retained = fraction(sn * td - tn * sd, sd * td);
-    final other = buyer == null
-        ? <Json>[]
-        : (await titles(asset['id'] as String))
-              .where(
-                (t) =>
-                    t['persona'] == buyer &&
-                    ((t['valid_to'] as String?)?.compareTo(date) ?? 1) > 0 &&
-                    (end == null ||
-                        (t['valid_from'] as String).compareTo(end) < 0),
-              )
-              .toList();
-    if (other.length > 1 ||
-        (other.isNotEmpty &&
-            ((other.single['valid_from'] as String).compareTo(date) >= 0 ||
-                other.single['right_type'] != prior['right_type'] ||
-                (end != null && other.single['valid_to'] != end) ||
-                ((other.single['valid_to'] as String?)?.compareTo(
-                          end ?? '9999-12-31',
-                        ) ??
-                        1) <
-                    0))) {
-      throw StateError(
-        'Il destinatario ha un periodo da verificare. Apri la sua posizione.',
-      );
-    }
-    final metadata = {'legal_event': event, 'legal_date': date};
-    final sellerChanged = changed || prior['changed'] == 1 ? 1 : 0;
-    await saveHolding(asset, {
-      ...prior,
-      ...metadata,
-      'changed': sellerChanged,
-      'valid_to': date,
-      'transfer_out': true,
-    }, replace: prior['id'] as String);
-    if (retained.$1 > 0) {
-      await saveHolding(asset, {
-        ...prior,
-        ...metadata,
-        'changed': sellerChanged,
-        'valid_from': date,
-        'transfer_in': false,
-        'numerator': retained.$1,
-        'denominator': retained.$2,
-      });
-    }
-    if (buyer == null) return;
-    if (other.isEmpty) {
-      await saveHolding(asset, {
-        ...metadata,
-        'changed': changed ? 1 : 0,
-        'persona': buyer,
-        'right_type': prior['right_type'],
-        'numerator': n,
-        'denominator': d,
-        'valid_from': date,
-        'valid_to': end,
-        'confirmed': 0,
-        'transfer_in': true,
-      });
-    } else {
-      final period = other.single;
-      final bn = BigInt.from(period['numerator'] as int);
-      final bd = BigInt.from(period['denominator'] as int);
-      final combined = fraction(bn * td + tn * bd, bd * td);
-      await saveHolding(asset, {
-        ...period,
-        'valid_to': date,
-        'transfer_out': false,
-      }, replace: period['id'] as String);
-      await saveHolding(asset, {
-        ...period,
-        ...metadata,
-        'changed': changed || period['changed'] == 1 ? 1 : 0,
-        'valid_from': date,
-        'transfer_in': true,
-        'numerator': combined.$1,
-        'denominator': combined.$2,
-      });
-    }
-  });
-
-  Future<void> consolidateUsufruct(
+  Future<List<TitleVariation>> planUsufructEnd(
     Json asset,
     String group,
     String date,
-  ) => _private.transaction(() async {
+  ) async {
     final periods = (await titles(asset['id'] as String))
         .where((t) => t['complement_group'] == group && activeOn(t, date))
         .toList();
@@ -1141,27 +1304,32 @@ class Archive {
       );
     }
     final owner = bare.single;
-    final effects = {'legal_event': 'usufruct_expiry', 'legal_date': date};
-    for (final prior in [bare.single, use.single]) {
-      await saveHolding(asset, {
-        ...prior,
-        ...effects,
-        'valid_to': date,
-        'transfer_out': false,
-      }, replace: prior['id'] as String);
-    }
-    await saveHolding(asset, {
-      ...effects,
-      'persona': owner['persona'],
-      'right_type': 'ownership',
-      'numerator': owner['numerator'],
-      'denominator': owner['denominator'],
-      'valid_from': date,
-      'confirmed': 0,
-      'changed': 0,
-      'share_track': newId(),
-    });
-  });
+    return [
+      (
+        asset: asset,
+        before: use.single,
+        after: null,
+        effective: date,
+        transferOut: false,
+      ),
+      reviseTitle(asset, owner, {
+        'right_type': 'ownership',
+        'complement_group': null,
+        'confirmed': 0,
+        'share_track': newId(),
+      }, date),
+    ];
+  }
+
+  Future<void> consolidateUsufruct(
+    Json asset,
+    String group,
+    String date,
+  ) async => registerVariations(
+    event: 'usufruct_expiry',
+    eventDate: date,
+    titles: await planUsufructEnd(asset, group, date),
+  );
 
   Future<void> saveHoldings(
     Json asset,
@@ -1396,13 +1564,22 @@ class Archive {
               'local_case',
               'legal_event',
               'legal_date',
+              'residence_date',
+              'dwelling_date',
               'share_track',
               'complement_group',
               'start_unspecified',
               'known_from',
               'usage_declared',
               'agreed_contract',
+              'agreed_documented',
+              'contract_registered',
               'tenant_main_confirmed',
+              'retired_care',
+              'reception_provider',
+              'public_housing',
+              'commercial_works_zone',
+              'force_majeure',
               'former_main_home',
               'natural_disaster',
               'farmland_exemption',
@@ -1641,8 +1818,10 @@ class Archive {
           if (t['kind'] == 'terreno')
             for (final name in ['farmland_exemption', 'inside_farmland_zone'])
               if (facts[name] is bool) name: facts[name],
-          if (t['kind'] == 'fabbricato')
-            'conditions': {
+          'conditions': {
+            // Persona records identify natural persons in the local archive.
+            'entity_owner': false,
+            if (t['kind'] == 'fabbricato') ...{
               if (facts['agreed_contract'] case final String contract) ...{
                 'agreed_art2': contract == 'art2',
                 'student_contract': contract == 'student',
@@ -1651,9 +1830,20 @@ class Archive {
                 'tenant_main': tenant
               else if ((declaredFacts as List).contains('tenant_main'))
                 'tenant_main': true,
-              for (final name in ['former_main_home', 'natural_disaster'])
+              for (final name in [
+                'former_main_home',
+                'natural_disaster',
+                'force_majeure',
+                'agreed_documented',
+                'contract_registered',
+                'retired_care',
+                'reception_provider',
+                'public_housing',
+                'commercial_works_zone',
+              ])
                 if (facts[name] is bool) name: facts[name],
             },
+          },
           if (t['right'] != 'bare' &&
               facts['start_unspecified'] == true &&
               ((facts['known_from'] as String?)?.compareTo(from) ?? 1) > 0)
@@ -1744,7 +1934,6 @@ class Archive {
         .toList();
     for (final code in communes.cast<String>()) {
       for (final y in [year, year - 1]) {
-        if (operation == 'acconto' && y == year) continue;
         if (operation == 'annual' && y != year) continue;
         final data =
             acquiredRates[(y, code)] ?? await ratesSource.cached(y, code);
@@ -1780,8 +1969,11 @@ class Archive {
             'categories': r['categories'],
             'reason': r['reason'],
             'source': evidence,
+            if (r['condition'] != null) 'condition': r['condition'],
+            if (r['assimilates_home'] == true) 'assimilates_home': true,
           });
         }
+        if (operation == 'acconto' && y == year) continue;
         final current = data?['parser_version'] == mefParserVersion;
         final acquiredCatalog = current ? (data?['rates'] as Json?) : null;
         if (reviewed != null ||
@@ -1793,7 +1985,7 @@ class Archive {
           for (final row in (catalog['rates'] as List).cast<Json>().where(
             (r) => r['year'] == y && r['comune'] == code,
           )) {
-            if (regulation?['verified_for_year'] == y &&
+            if (ratesSource.definitiveRegulation(regulation, y, date) &&
                 regulation?['minimum_cents'] is int) {
               final minimum = <String, dynamic>{
                 'cents': regulation!['minimum_cents'],
@@ -1844,6 +2036,12 @@ class Archive {
             }
             continue;
           }
+          if (minimum['verified_for_year'] != null &&
+              !ratesSource.definitiveRegulation(minimum, y, date) &&
+              (ratesSource.policy[y] == null ||
+                  date.isAfter(ratesSource.policy[y]!.publishBy))) {
+            pendingPublication.add([y, code]);
+          }
           for (final row in [
             for (final rate in acquiredCatalog.entries)
               {'scenario': rate.key, 'per_100000': rate.value},
@@ -1888,6 +2086,7 @@ class Archive {
       'subject': persona,
       'complete': complete,
       'revised_assessment': true,
+      if (fiscalRecoveryPending) 'fiscal_recovery_pending': true,
       'unverified_publications': pendingPublication,
       'rate_reviews': reviews,
       'payments_confirmed': paymentsConfirmed,
@@ -1995,6 +2194,36 @@ class Archive {
     JOIN persona p ON p.id=c.persona LEFT JOIN f24_da_pagare f ON f.calcolo=c.id
     ORDER BY c.created DESC,c.id
   ''');
+
+  Future<Json?> currentCalculation(
+    Json calculation, {
+    DateTime? asOf,
+    FiscalRules? fiscalRules,
+    bool forPayment = true,
+  }) async {
+    final snapshot = jsonDecode(calculation['request'] as String) as Json;
+    final previous = snapshot['input'] as Json;
+    final saved = jsonDecode(calculation['result'] as String) as Json;
+    if (previous['revised_assessment'] != true) return null;
+    final fresh = await engine(
+      'calculate',
+      await assemble(
+        calculation['persona'] as String,
+        calculation['year'] as int,
+        calculation['phase'] as String,
+        true,
+        asOf ?? DateTime.parse(previous['as_of'] as String),
+        fiscalRules: fiscalRules,
+        paymentsConfirmed: previous['payments_confirmed'] == true,
+        advanceMode: previous['advance_mode'] as String?,
+      ),
+    );
+    return fresh['core'] == saved['core'] &&
+            fresh['input_digest'] == saved['input_digest'] &&
+            (!forPayment || fresh['payment_ready'] == true)
+        ? fresh
+        : null;
+  }
 
   Future<void> setF24Unpaid(String calculation, bool confirmed) => confirmed
       ? _private.customStatement(
@@ -2157,8 +2386,22 @@ class Archive {
     String persona,
     Json input, {
     FiscalRules? fiscalRules,
+    bool requireOrigin = false,
   }) async {
     final active = fiscalRules ?? rules;
+    Json blocked(String code) => {
+      'status': 'blocked',
+      'diagnostic': {'code': code},
+    };
+    final request = {...input};
+    final origin = request.remove('calculation_id');
+    if (fiscalRecoveryPending) return blocked('fiscal_recovery_pending');
+    if (origin != null || requireOrigin) {
+      if (origin is! String ||
+          !await _currentDebt(persona, origin, input, active)) {
+        return blocked('stale_ravvedimento_debt');
+      }
+    }
     final year = input['year'] as int;
     final code = input['comune'] as String;
     if (await _regime(code, '$year-01-01', '${year + 1}-01-01') != 'imu') {
@@ -2190,15 +2433,65 @@ class Archive {
         'settled': row['principal_cents'] != null,
       });
     }
-    return engine('ravvedimento', {
+    final result = await engine('ravvedimento', {
       'bundle': {...active.bundle, 'rates': <Json>[]},
-      'input': {...input, 'payments': payments},
+      'input': {...request, 'payments': payments},
     });
+    if (result['status'] == 'ok') {
+      result['payment_candidate'] =
+          origin != null && (result['rows'] as List).isNotEmpty;
+    }
+    return result;
+  }
+
+  Future<bool> _currentDebt(
+    String persona,
+    String origin,
+    Json input,
+    FiscalRules active,
+  ) async {
+    final saved = (await _private.rows(
+      'SELECT * FROM calcolo WHERE id=? AND persona=? AND year=?',
+      [origin, persona, input['year'] as int],
+    )).firstOrNull;
+    if (saved == null ||
+        (input['phase'] == 'saldo' && saved['phase'] != 'saldo') ||
+        saved['phase'] == 'annual')
+      return false;
+    final fresh = await currentCalculation(
+      saved,
+      fiscalRules: active,
+      forPayment: false,
+    );
+    if (fresh == null) return false;
+    final row = (fresh['rows'] as List)
+        .cast<Json>()
+        .where(
+          (row) =>
+              row['comune'] == input['comune'] &&
+              row['tributo'] == input['tributo'],
+        )
+        .firstOrNull;
+    if (row == null || row['debt_verified'] != true) return false;
+    final advance = input['phase'] == 'acconto';
+    return input['due_cents'] ==
+            row[advance ? 'advance_cents' : 'saldo_due_cents'] &&
+        input['count'] ==
+            (advance ? row['advance_count'] ?? row['count'] : row['count']) &&
+        input['changed'] == row['changed'] &&
+        input['deduction_cents'] ==
+            (advance
+                ? row['advance_deduction_cents'] ?? 0
+                : row['deduction_cents']);
   }
 
   Future<void> flagRavvedimento(String persona, Json input, Json result) =>
       _private.transaction(() async {
-        final fresh = await previewRavvedimento(persona, input);
+        final fresh = await previewRavvedimento(
+          persona,
+          input,
+          requireOrigin: true,
+        );
         if (fresh['status'] != 'ok' ||
             ((fresh['rows'] as List?)?.isEmpty ?? true) ||
             jsonEncode(fresh) != jsonEncode(result) ||
@@ -2307,7 +2600,7 @@ class Archive {
       await for (final entry in mef.files()) {
         sources['mef-v1/${p.basename(entry.path)}'] = await entry.readAsBytes();
       }
-      for (final entry in await fiscalStore.files()) {
+      for (final entry in await fiscalStore.backupFiles()) {
         sources['fiscal-rules/${p.basename(entry.path)}'] = await entry
             .readAsBytes();
       }
@@ -2350,7 +2643,7 @@ class Archive {
         _validateDb(target, privateDb: file == 'private.sqlite');
       }
       final restoredStore = FiscalRuleStore(staging);
-      for (final installedPack in await fiscalStore.files()) {
+      for (final installedPack in await fiscalStore.backupFiles()) {
         await restoredStore.directory.create();
         await installedPack.copy(
           p.join(restoredStore.directory.path, p.basename(installedPack.path)),
@@ -2366,11 +2659,13 @@ class Archive {
               path.length == 2 &&
               path.first == 'mef-v1' &&
               MefRates.cacheName(path.last);
+          final isConflict =
+              path.length == 2 && FiscalRuleStore.conflictName(path.last);
           final isRules =
               backup['format'] == 3 &&
               path.length == 2 &&
               path.first == 'fiscal-rules' &&
-              FiscalRuleStore.fileName(path.last);
+              (FiscalRuleStore.fileName(path.last) || isConflict);
           if (!isMef && !isRules) {
             throw StateError(
               'Il backup contiene un percorso non riconosciuto.',
@@ -2383,7 +2678,8 @@ class Archive {
           }
           if (isRules) {
             final pack = await restoredStore.verify(data);
-            if ('${pack.version}.json' != path.last) {
+            if ('${pack.version}.${isConflict ? 'conflict' : 'json'}' !=
+                path.last) {
               throw StateError(
                 'Il pacchetto fiscale del backup ha una versione incoerente.',
               );
@@ -2416,6 +2712,21 @@ class Archive {
               p.join(cache.path, path.last),
             ).writeAsBytes(data, flush: true);
           }
+        }
+      }
+      for (final entry in await restoredStore.backupFiles()) {
+        final name = p.basename(entry.path);
+        if (!FiscalRuleStore.conflictName(name)) continue;
+        final other = File(
+          entry.path.replaceFirst(RegExp(r'\.conflict$'), '.json'),
+        );
+        final original = await restoredStore.verify(await other.readAsBytes());
+        final alternate = await restoredStore.verify(await entry.readAsBytes());
+        if (original.version != alternate.version ||
+            original.integrity == alternate.integrity) {
+          throw StateError(
+            'Il backup ha un conflitto fiscale privo di riscontro.',
+          );
         }
       }
       final latest = await restoredStore.latest();

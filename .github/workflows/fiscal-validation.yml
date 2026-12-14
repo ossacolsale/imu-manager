@@ -1,0 +1,39 @@
+name: Validazione dei contributi IMU
+
+on:
+  pull_request:
+    branches: [fiscal-rules]
+    paths: ['contributions/**/*.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: dati
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: applicazione
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+      - run: flutter pub get
+        working-directory: applicazione/app
+      - run: cargo build --locked --release -p imu-ffi
+        working-directory: applicazione
+      - name: Verifica struttura e casi sintetici nel motore
+        shell: bash
+        run: |
+          cd applicazione
+          mapfile -d '' -t candidates < <(find ../dati/contributions -type f -name '*.json' -print0)
+          IMU_LIBRARY="$PWD/target/release/libimu_ffi.so" dart --packages=app/.dart_tool/package_config.json \
+            tools/validate-municipal.dart app/assets/rules.json app/assets/municipal-example.json "${candidates[@]}"

@@ -81,6 +81,8 @@ void main() {
           'publication_verified': true,
           'rates': {'ordinary': 1060},
           'regulation': {
+            'status': 'usable',
+            'checked_on': '$y-10-29',
             'verified_for_year': y,
             'minimum_cents': 1200,
             'inclusive': 1,

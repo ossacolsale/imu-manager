@@ -49,8 +49,14 @@ fn riduzione_quota_e_esenzione() {
     let a = &mut input["payload"]["assets"][0];
     a["usage"] = json!("agreed_rent");
     a["denominator"] = json!(2);
+    assert_eq!(
+        run(&input)["diagnostic"]["code"],
+        "unverified_rental_contract"
+    );
+    input["payload"]["assets"][0]["conditions"] =
+        json!({"agreed_documented":true,"contract_registered":true});
     assert_eq!(run(&input)["diagnostic"]["code"], "missing_rate_condition");
-    input["payload"]["assets"][0]["conditions"] = json!({"agreed_art2":true,"tenant_main":true});
+    input["payload"]["assets"][0]["conditions"] = json!({"agreed_art2":true,"tenant_main":true,"agreed_documented":true,"contract_registered":true});
     // 84.000 × 0,0073 × 0,75 × 0,5 = 229,95.
     assert_eq!(run(&input)["remaining_cents"], 23000);
     input["payload"]["assets"][0]["usage"] = json!("main_home");
@@ -167,9 +173,9 @@ fn acconto_solo_con_aliquota_precedente() {
     let p = &mut input["payload"];
     p["operation"] = json!("acconto");
     p["as_of"] = json!("2026-06-11");
-    p["assets"][0]["comune"] = json!("H501");
+    p["assets"][0]["comune"] = json!("H999");
     p["payments"] = json!([]);
-    p["manual_rates"] = json!([{"year":2025,"comune":"H501","scenario":"ordinary",
+    p["manual_rates"] = json!([{"year":2025,"comune":"H999","scenario":"ordinary",
         "category":"A/2","per_100000":900,"minimum":{"cents":1200,"inclusive":false},
         "source":"Valori sintetici per verifica del protocollo"}]);
     let result = run(&input);
@@ -437,7 +443,7 @@ fn prospetto_milano_inagibilita_e_contratti() {
     a["usage"] = json!("agreed_rent");
     a["from"] = json!("2026-07-01");
     a["facts"] = json!(["tenant_main"]);
-    a["conditions"] = json!({"agreed_art2":false,"student_contract":true,"tenant_main":true});
+    a["conditions"] = json!({"agreed_art2":false,"student_contract":true,"tenant_main":true,"agreed_documented":true,"contract_registered":true});
     // 84.000 × 1,04% × 75% × 6/12 = 327,60.
     let student = run(&input);
     assert_eq!(student["payment_total_cents"], 32800);
@@ -549,4 +555,87 @@ fn ravvedimento_divisore_nazionale_e_finestra_controversa() {
     input["payload"]["bundle"]["ravvedimento"]["local_boundaries"][0]["criterion"] =
         json!("anniversary");
     assert_eq!(run(&input)["penalty_cents"], 3125);
+}
+
+#[test]
+fn acconto_milano_2025_usa_la_disciplina_danni_del_2024() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["year"] = json!(2025);
+    p["operation"] = json!("saldo");
+    p["as_of"] = json!("2025-12-13");
+    p["payments"] = json!([]);
+    p["advance_mode"] = json!("irregular");
+    p["payments_confirmed"] = json!(true);
+    let a = &mut p["assets"][0];
+    a["from"] = json!("2025-01-01");
+    a["facts"] = json!(["uninhabitable"]);
+    a["conditions"] =
+        json!({"former_main_home":true,"natural_disaster":false,"force_majeure":true});
+    // 500 × 1,05 × 160 × 50% × 1,14% = 478,80 nell'anno di liquidazione.
+    let result = run(&input);
+    assert_eq!(result["rows"][0]["advance_cents"], 0);
+    assert_eq!(result["payment_total_cents"], 47900);
+}
+
+#[test]
+fn mezzo_mese_con_criterio_comunale_e_cambio_catastale() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    p["bundle"]["rates"] = json!([{
+        "year":2026,"comune":"L279","scenario":"ordinary","per_100000":1000,
+        "minimum_euros":12,"source":"Aliquota sintetica di prova"
+    }]);
+    let first = &mut p["assets"][0];
+    first["comune"] = json!("L279");
+    first["until"] = json!("2026-04-16");
+    let mut after = first.clone();
+    after["from"] = json!("2026-04-16");
+    after["until"] = Value::Null;
+    after["income_cents"] = json!(100000);
+    p["assets"].as_array_mut().unwrap().push(after);
+    // Tre mesi da 840 euro annui e nove da 1.680 euro annui.
+    let result = run(&input);
+    assert_eq!(result["rows"][0]["annual_cents"], 147000);
+    assert!(result["trace"][3]["rule"]
+        .to_string()
+        .contains("local.non_transfer_month"));
+    input["payload"]["bundle"]["month_rules"] = json!([]);
+    assert_eq!(run(&input)["diagnostic"]["code"], "intra_month_change");
+}
+
+#[test]
+fn assimilazione_milano_solo_con_requisito_individuale_accertato() {
+    let mut input = request();
+    let p = &mut input["payload"];
+    p["operation"] = json!("annual");
+    p["payments"] = json!([]);
+    p["rate_reviews"] = json!([{
+        "year":2026,"comune":"F205","scenario":"ordinary","categories":["A/2"],
+        "reason":"Assimilazione comunale per anziani o disabili","source":"Prospetto 13159",
+        "condition":"retired_care","assimilates_home":true
+    }]);
+    assert_eq!(run(&input)["diagnostic"]["condition"], "retired_care");
+    for (answer, due) in [(true, 0), (false, 95800)] {
+        input["payload"]["assets"][0]["conditions"] = json!({"retired_care":answer});
+        assert_eq!(run(&input)["remaining_cents"], due);
+    }
+}
+
+#[test]
+fn bellusco_sanzione_entro_un_anno() {
+    let bundle = request()["payload"]["bundle"].clone();
+    let result = run(&json!({"protocol":1,"op":"ravvedimento","payload":{
+        "bundle":bundle,"input":{
+            "year":2025,"phase":"saldo","date":"2026-07-14","comune":"A759","tributo":"3918",
+            "count":1,"changed":false,"deduction_cents":0,"due_cents":200000,
+            "payments":[],"scope_confirmed":true,"assessment_notified":false,"control_known":false
+        }
+    }}));
+    // €2.000 × 3,125% = €62,50. Con €18,74 di interessi l'F24 arrotonda a €2.081.
+    assert_eq!(result["penalty_cents"], 6250);
+    assert_eq!(result["interest_cents"], 1874);
+    assert_eq!(result["payment_total_cents"], 208100);
 }

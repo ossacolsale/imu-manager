@@ -323,6 +323,7 @@ class _BatchF24State extends State<BatchF24> {
                   id,
                   input,
                   fiscalRules: active,
+                  requireOrigin: true,
                 );
                 if (current['status'] == 'ok' &&
                     (current['rows'] as List).isEmpty) {
@@ -431,20 +432,11 @@ class _BatchF24State extends State<BatchF24> {
               continue;
             }
             unpaid = saved['unpaid_confirmed'] != null;
-            final request = await widget.archive.assemble(
-              id,
-              year,
-              phase,
-              true,
-              DateTime.parse(result['as_of'] as String),
-              paymentsConfirmed: prior['payments_confirmed'] == true,
-              advanceMode: prior['advance_mode'] as String?,
+            final current = await widget.archive.currentCalculation(
+              saved,
               fiscalRules: active,
             );
-            final current = await engine('calculate', request);
-            if (result['core'] != current['core'] ||
-                result['input_digest'] != current['input_digest'] ||
-                current['payment_candidate'] != true) {
+            if (current?['payment_candidate'] != true) {
               throw StateError('Il calcolo deve essere aggiornato.');
             }
           }

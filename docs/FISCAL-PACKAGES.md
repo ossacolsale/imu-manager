@@ -19,6 +19,10 @@ python3 tools/sign-fiscal-pack.py \
   --key /percorso/privato/rules-ed25519.pem --output latest.json
 ```
 
-Pubblica `latest.json` e i JSON sorgente revisionati sul ramo dati. Evita di riutilizzare i numeri di versione. Il ramo non genera eseguibili o artefatti Actions. L’app conserva i pacchetti precedenti e include negli snapshot le regole effettivamente usate. I file sorgente e i riferimenti precisano la copertura di ogni versione.
+Pubblica `latest.json` e i JSON sorgente revisionati sul ramo dati. Ogni versione ha un solo SHA-256. Se due buste firmate condividono la versione e differiscono per digest, l’app conserva l’evidenza del conflitto e richiede una versione ufficiale successiva. Dopo corruzione si può reinstallare un esemplare firmato integro alla stessa versione. Fino al recupero l’ultimo pacchetto integro è disponibile per simulare. Una politica MEF è obbligatoria per ogni anno dichiarato.
 
-Per una release dell’app, crea il tag annotato dopo le verifiche. Se è autorizzata la sostituzione di una release precedente, aggiungi il trailer Git `Replaces-Release: vX.Y.Z` con il tag effettivo. Il workflow pubblica dopo le compilazioni Linux e Windows e il controllo dei checksum. Poi rimuove la release indicata rispettando il tag Git storico.
+I contributi nel ramo dati sono separati dai pacchetti ufficiali. Il controllo automatico valida i dati proposti senza firmarli. Il canale resta `latest.json` nel formato corrente. Se la crescita richiederà distribuzione per Comune, un nuovo formato dovrà autenticare manifest e singole risorse; i client precedenti rifiuteranno i pacchetti incompatibili. Le correzioni incorporate nella v0.6.0 si applicano anche quando è presente la busta v2 con il digest ufficiale. Una versione pubblicata successiva deve includerle. [Specifiche dei contributi](MUNICIPAL-SCHEMA.md)
+
+## Release applicativa
+
+Dopo le verifiche crea il tag annotato. Se è autorizzata la sostituzione di una release precedente, aggiungi il trailer Git `Replaces-Release: vX.Y.Z`. Il workflow prepara una bozza, compila Linux e Windows, carica installer e pacchetti portatili e verifica i checksum. Dopo l’esito favorevole dell’audit indipendente, avvia il workflow con l’opzione `publish`. La release sostituita viene rimossa dopo la pubblicazione verificata. Il tag Git storico resta disponibile.

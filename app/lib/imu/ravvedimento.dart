@@ -48,6 +48,9 @@ const _messages = {
   'ravvedimento_rounding':
       'L’importo arrotondato non è rappresentabile su un rigo F24.',
   'unsupported_regime': 'Verifica il codice catastale e il regime del Comune.',
+  'stale_ravvedimento_debt':
+      'Ricalcola l’IMU e apri il ravvedimento dalla rata aggiornata.',
+  'fiscal_recovery_pending': 'Ripristina il pacchetto fiscale ufficiale.',
   'invalid_input':
       'Verifica importo della rata, numero immobili, tributo e date.',
 };
@@ -280,7 +283,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
                 const Text('Il capitale della rata risulta già riconciliato.')
               else ...[
                 Text(
-                  'Da versare ${euro(preview['payment_total_cents'] as int)}',
+                  '${preview['payment_candidate'] == true ? 'Da versare' : 'Simulazione'} ${euro(preview['payment_total_cents'] as int)}',
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 Text(
@@ -314,31 +317,37 @@ class _RavvedimentoState extends State<Ravvedimento> {
                     'Arrotondamento sul rigo F24 ${euro((preview['payment_total_cents'] as int) - (preview['principal_cents'] as int) - (preview['penalty_cents'] as int) - (preview['interest_cents'] as int))}',
                   ),
                 const SizedBox(height: 8),
-                FilledButton.icon(
-                  onPressed: busy ? null : () => exportRavvedimento(),
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: const Text('Genera F24'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: busy ? null : copy,
-                  icon: const Icon(Icons.copy),
-                  label: const Text('Copia rigo F24'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () => exportRavvedimento(telematic: true),
-                  icon: const Icon(Icons.file_upload_outlined),
-                  label: const Text('Esporta F24A0'),
-                ),
-                if (civil(date).compareTo(civil(DateTime.now())) >= 0)
-                  OutlinedButton.icon(
-                    onPressed: busy ? null : flagForBatch,
-                    icon: const Icon(Icons.folder_zip_outlined),
-                    label: const Text(
-                      'Conferma da pagare e aggiungi alle esportazioni',
-                    ),
+                if (preview['payment_candidate'] != true)
+                  const Text(
+                    'Per emettere un F24, apri il ravvedimento dalla rata di una liquidazione aggiornata.',
                   ),
+                if (preview['payment_candidate'] == true) ...[
+                  FilledButton.icon(
+                    onPressed: busy ? null : () => exportRavvedimento(),
+                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                    label: const Text('Genera F24'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : copy,
+                    icon: const Icon(Icons.copy),
+                    label: const Text('Copia rigo F24'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => exportRavvedimento(telematic: true),
+                    icon: const Icon(Icons.file_upload_outlined),
+                    label: const Text('Esporta F24A0'),
+                  ),
+                  if (civil(date).compareTo(civil(DateTime.now())) >= 0)
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : flagForBatch,
+                      icon: const Icon(Icons.folder_zip_outlined),
+                      label: const Text(
+                        'Conferma da pagare e aggiungi alle esportazioni',
+                      ),
+                    ),
+                ],
 
                 if (!date.isAfter(DateTime.now())) ...[
                   input(
@@ -373,6 +382,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
       final current = await widget.archive.previewRavvedimento(
         person!,
         entered!,
+        requireOrigin: true,
       );
       if (current['status'] != 'ok' ||
           current['payment_total_cents'] != result?['payment_total_cents'] ||
@@ -429,6 +439,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
       final current = await widget.archive.previewRavvedimento(
         person!,
         entered!,
+        requireOrigin: true,
       );
       if (current['status'] != 'ok' ||
           current['payment_total_cents'] != result?['payment_total_cents'] ||
@@ -445,7 +456,11 @@ class _RavvedimentoState extends State<Ravvedimento> {
         telematic ? IdentityUse.telematic : IdentityUse.pdf,
       );
       if (!mounted || taxpayer == null) return;
-      final fresh = await widget.archive.previewRavvedimento(person!, entered!);
+      final fresh = await widget.archive.previewRavvedimento(
+        person!,
+        entered!,
+        requireOrigin: true,
+      );
       if (fresh['status'] != 'ok' ||
           fresh['payment_total_cents'] != current['payment_total_cents'] ||
           fresh['principal_cents'] != current['principal_cents']) {
@@ -468,6 +483,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
             final fresh = await widget.archive.previewRavvedimento(
               person!,
               entered!,
+              requireOrigin: true,
             );
             return fresh['status'] == 'ok' &&
                 fresh['payment_total_cents'] ==
@@ -525,6 +541,8 @@ class _RavvedimentoState extends State<Ravvedimento> {
         'assessment_notified': notified,
         'control_known': control,
         'formal_stage': formal,
+        if (widget.proposal['calculation_id'] != null)
+          'calculation_id': widget.proposal['calculation_id'],
       };
       final preview = await widget.archive.previewRavvedimento(person!, input);
       if (mounted)
