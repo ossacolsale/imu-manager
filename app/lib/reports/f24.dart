@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../civil_date.dart';
 import '../native/engine.dart';
 import '../people/identity.dart';
 import 'f24q.dart';
@@ -38,6 +39,7 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
   Json person, {
   bool preview = false,
   bool telematic = false,
+  DateTime? now,
 }) {
   final origin = result['operation'];
   final ravvedimento =
@@ -49,6 +51,13 @@ Future<Uint8List> officialF24Layouts(List<Object> layout) async {
           (result['payment_candidate'] != true ||
               (!ravvedimento && result['detail_version'] != 2)))) {
     throw StateError('Serve un calcolo fiscalmente verificato.');
+  }
+  if (!preview &&
+      ravvedimento &&
+      !currentRavvedimentoDate(result['date'], now: now)) {
+    throw StateError(
+      'Aggiorna la data prevista di versamento del ravvedimento.',
+    );
   }
   final identity = validatedIdentity(
     person,

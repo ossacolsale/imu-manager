@@ -279,12 +279,22 @@ void main() {
         seller,
         input,
         requireOrigin: true,
+        now: DateTime(2026, 7, 14, 23, 59, 59),
       );
       expect(
         first['payment_candidate'],
         isTrue,
         reason: jsonEncode(first['diagnostic']),
       );
+      final expired = await db.previewRavvedimento(
+        seller,
+        input,
+        requireOrigin: true,
+        now: DateTime(2026, 7, 15),
+      );
+      expect(expired['payment_total_cents'], 45100);
+      expect(expired['payment_candidate'], isFalse);
+      expect(expired['payment_date_elapsed'], isTrue);
       final current = (await db.titles(garage['id'] as String)).single;
       await db.saveHolding(garage, {
         ...current,
@@ -297,6 +307,17 @@ void main() {
       );
       expect(stale['diagnostic']['code'], 'stale_ravvedimento_debt');
       expect((await db.history()).first['id'], archived['id']);
+      // La scadenza del prospetto non impedisce di registrare una quietanza.
+      await db.registerRavvedimento(
+        seller,
+        {...input}..remove('calculation_id'),
+        first,
+        'SINTETICA-07',
+      );
+      expect(
+        (await db.paymentsFor(seller, 2026)).single['principal_cents'],
+        44500,
+      );
     },
   );
 
@@ -421,6 +442,213 @@ void main() {
       );
       expect(advance['status'], 'ok');
       expect(advance['remaining_cents'], 0);
+    },
+  );
+  test(
+    'Un nuovo contratto azzera le conferme dipendenti, lo stesso le conserva',
+    () async {
+      final unit = await property(
+        'Locazione a Milano',
+        code: 'F205',
+        category: 'A/2',
+        usage: 'agreed_rent',
+        facts: {
+          'agreed_contract': 'art2',
+          'agreed_documented': true,
+          'contract_registered': true,
+          'tenant_main_confirmed': true,
+          'reception_provider': false,
+          'commercial_works_zone': false,
+        },
+      );
+      final id = unit['id'] as String;
+      final original = (await db.titles(id)).single;
+      await db.registerVariations(
+        event: 'rent_existing',
+        eventDate: '2026-04-01',
+        titles: [reviseTitle(unit, original, {}, '2026-04-01')],
+      );
+      final existing = (await db.titles(id)).last;
+      expect(existing['agreed_documented'], isTrue);
+      expect(existing['tenant_main_confirmed'], isTrue);
+      await db.registerVariations(
+        event: 'rent',
+        eventDate: '2026-07-01',
+        titles: [reviseTitle(unit, existing, {}, '2026-07-01')],
+      );
+      final periods = await db.titles(id);
+      expect(periods[1]['agreed_documented'], isTrue);
+      final renewed = periods.last;
+      for (final field in [
+        'agreed_contract',
+        'agreed_documented',
+        'contract_registered',
+        'tenant_main_confirmed',
+        'reception_provider',
+      ]) {
+        expect(renewed[field], isNull, reason: field);
+      }
+      expect(renewed['commercial_works_zone'], isFalse);
+      final result = await engine(
+        'calculate',
+        await db.assemble(
+          seller,
+          2026,
+          'saldo',
+          true,
+          DateTime(2026, 12, 14),
+          paymentsConfirmed: true,
+          advanceMode: 'irregular',
+        ),
+      );
+      expect(result['diagnostic']['code'], 'unverified_rental_contract');
+    },
+  );
+
+  test(
+    'Ravvedimento del saldo richiede la riconciliazione dell’acconto eccedente',
+    () async {
+      await property('Deposito a Milano', code: 'F205');
+      final paid = DateTime(2025, 11, 1);
+      Future<void> record({Json? settlement}) => db.saveActualPayment(
+        persona: seller,
+        year: 2025,
+        comune: 'F205',
+        tributo: '3918',
+        cents: 60000,
+        date: paid,
+        phase: 'acconto',
+        receipt: 'SINTETICA',
+        settlement: settlement,
+      );
+      Future<(Json, Json)> liquidation() async {
+        final request = await db.assemble(
+          seller,
+          2025,
+          'saldo',
+          true,
+          DateTime(2025, 12, 14),
+          advanceMode: 'irregular',
+          paymentsConfirmed: true,
+        );
+        final result = await engine('calculate', request);
+        expect(
+          result['status'],
+          'ok',
+          reason: jsonEncode(result['diagnostic']),
+        );
+        return (await db.saveCalculation(request, result), result);
+      }
+
+      Future<Json> preview(Json saved, Json row) => db.previewRavvedimento(
+        seller,
+        {
+          'calculation_id': saved['id'],
+          'year': 2025,
+          'phase': 'saldo',
+          'date': '2026-12-14',
+          'comune': 'F205',
+          'tributo': '3918',
+          'count': 1,
+          'changed': false,
+          'deduction_cents': 0,
+          'due_cents': row['saldo_due_cents'],
+          'scope_confirmed': true,
+          'assessment_notified': false,
+          'control_known': false,
+          'boundary_evidence': {
+            'criterion': 'national',
+            'source': 'Disciplina locale sintetica per la prova',
+          },
+        },
+        requireOrigin: true,
+        now: DateTime(2026, 12, 14),
+      );
+      await record();
+      final (saved, uncertain) = await liquidation();
+      final uncertainRow = uncertain['rows'][0] as Json;
+      expect(uncertainRow['assessment_verified'], isTrue);
+      expect(uncertainRow['balance_reconciled'], isFalse);
+      expect(uncertainRow['debt_verified'], isFalse);
+      expect(uncertain['payment_candidate'], isFalse);
+      expect(
+        (await preview(saved, uncertainRow))['diagnostic']['code'],
+        'unallocated_late',
+      );
+
+      // Ripartizione sintetica della stessa quietanza, acquisita dall'ufficio.
+      await record(
+        settlement: {
+          'date': '2025-11-01',
+          'payment_total_cents': 60000,
+          'principal_cents': 58000,
+          'penalty_cents': 1700,
+          'interest_cents': 300,
+        },
+      );
+      final (updated, reconciled) = await liquidation();
+      final row = reconciled['rows'][0] as Json;
+      expect(row['advance_cents'], 47900);
+      expect(row['balance_reconciled'], isTrue);
+      expect(row['saldo_due_cents'], 37800);
+      final late = await preview(updated, row);
+      expect(late['principal_cents'], 37800);
+      expect(late['payment_candidate'], isTrue);
+    },
+  );
+
+  test(
+    'Backup ripristinabile con evidenza di corruzione e sospensione fiscale',
+    () async {
+      await property('Deposito nel backup');
+      final request = await db.assemble(
+        seller,
+        2026,
+        'saldo',
+        true,
+        DateTime(2026, 12, 14),
+        advanceMode: 'regular',
+      );
+      final calculation = await db.saveCalculation(
+        request,
+        await engine('calculate', request),
+      );
+      final store = db.fiscalStore.directory;
+      await store.create(recursive: true);
+      await File('${store.path}/4.json').writeAsString('corrotto');
+      final backup = await db.backup();
+      final files = (jsonDecode(utf8.decode(backup)) as Json)['files'] as Json;
+      expect(files.keys, contains('fiscal-recovery/4.json'));
+      expect(files.keys, isNot(contains('fiscal-rules/4.json')));
+
+      final path = await Directory.systemTemp.createTemp(
+        'imu-restore-recovery-',
+      );
+      addTearDown(() => path.delete(recursive: true));
+      final target = await Archive.open(path);
+      final restored = await target.restore(backup);
+      addTearDown(restored.close);
+      expect(restored.fiscalRecoveryPending, isTrue);
+      expect(restored.rules.version, 3);
+      expect(
+        (await restored.properties()).single['label'],
+        'Deposito nel backup',
+      );
+      expect((await restored.history()).single['id'], calculation['id']);
+      final simulation = await engine(
+        'calculate',
+        await restored.assemble(
+          seller,
+          2026,
+          'saldo',
+          true,
+          DateTime(2026, 12, 14),
+          advanceMode: 'regular',
+        ),
+      );
+      expect(simulation['status'], 'ok');
+      expect(simulation['payment_candidate'], isFalse);
+      expect(simulation['fiscal_recovery_pending'], isTrue);
     },
   );
 }

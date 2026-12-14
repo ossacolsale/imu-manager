@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import '../civil_date.dart' show requireCurrentRavvedimentoDate;
 import '../imu/civil_input.dart';
 import '../native/engine.dart';
 import '../people/iban.dart';
@@ -17,8 +18,9 @@ Future<Uint8List> telematicF24(
   Json person,
   DateTime date, {
   String? iban,
+  DateTime? now,
 }) {
-  final model = f24Data(result, person, telematic: true);
+  final model = f24Data(result, person, telematic: true, now: now);
   final asOf = civil(date);
   if (result['operation'] == null) {
     if (result['date'] != asOf) {
@@ -182,6 +184,9 @@ Future<void> saveTelematicF24(
   if (location != null && !await isCurrent()) {
     throw StateError('Il calcolo è cambiato. Aggiorna il prospetto.');
   }
-  if (location != null)
+  if (location != null) {
+    if (operation == 'ravvedimento')
+      requireCurrentRavvedimentoDate(result['date']);
     await File(location.path).writeAsBytes(bytes, flush: true);
+  }
 }

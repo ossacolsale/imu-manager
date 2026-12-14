@@ -260,11 +260,43 @@ void main() {
     expect(result['payment_total_cents'], 81100);
     expect(() => f24Data(result, person), throwsStateError);
     final verified = {...result, 'payment_candidate': true};
-    final file = await telematicF24(verified, person, DateTime(2026, 1, 15));
+    final sameDay = DateTime(2026, 1, 15, 23, 59, 59);
+    final file = await telematicF24(
+      verified,
+      person,
+      DateTime(2026, 1, 15),
+      now: sameDay,
+    );
     expect(file[3800 + 1056], 49); // flag ravvedimento del primo rigo EL
     await save('ravvedimento.f24', file);
+    final midnight = DateTime(2026, 1, 16);
+    expect(() => f24Data(verified, person, now: midnight), throwsStateError);
+    expect(
+      f24Data(verified, person, preview: true, now: midnight).rows,
+      hasLength(1),
+    );
     await expectLater(
-      Future.sync(() => telematicF24(verified, person, DateTime(2026, 1, 16))),
+      Future.sync(
+        () => telematicF24(
+          verified,
+          person,
+          DateTime(2026, 1, 15),
+          now: midnight,
+        ),
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      officialF24([
+        ({...verified, 'date': '2000-01-01'}, person),
+      ], qr: true),
+      throwsStateError,
+    );
+    await expectLater(
+      Future.sync(
+        () =>
+            telematicF24(verified, person, DateTime(2026, 1, 16), now: sameDay),
+      ),
       throwsStateError,
     );
   });

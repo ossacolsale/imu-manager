@@ -1720,6 +1720,18 @@ class _CalculationDetailState extends State<CalculationDetail> {
                 'Verifica la scadenza, i versamenti e le eventuali condizioni da completare.',
               ),
             ),
+          if (rows.any(
+                (row) =>
+                    row[saldo ? 'balance_reconciled' : 'advance_reconciled'] ==
+                    false,
+              ) &&
+              result['operation'] != 'annual')
+            const ListTile(
+              title: Text('Riconcilia i versamenti della rata'),
+              subtitle: Text(
+                'Registra dalla quietanza gli importi di capitale, sanzioni e interessi per determinare il debito.',
+              ),
+            ),
           if (result['threshold_diagnostic'] case final Json issue)
             ListTile(
               title: const Text('Verifica la soglia dell’acconto'),
@@ -1745,14 +1757,18 @@ class _CalculationDetailState extends State<CalculationDetail> {
             ),
           if (!historicalAssessment && !provisional)
             for (final row in rows) ...[
-              if ((row['advance_shortage_cents'] as int? ?? 0) > 0)
+              if (row['assessment_verified'] == true &&
+                  row['advance_reconciled'] == true &&
+                  (row['advance_outstanding_cents'] as int? ?? 0) > 0)
                 ListTile(
                   title: Text(
                     'Regolarizza acconto ${row['comune']} / ${row['tributo']}',
                   ),
                   onTap: () => openRavvedimento(row, 'acconto'),
                 ),
-              if ((row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
+              if (row['assessment_verified'] == true &&
+                  row['balance_reconciled'] == true &&
+                  (row['ordinary_balance_cents'] as int? ?? 0) > 0 &&
                   civil(
                         DateTime.now(),
                       ).compareTo(FiscalRules.calculationDeadline(result)) >

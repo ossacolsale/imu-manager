@@ -10,6 +10,7 @@ import '../native/engine.dart';
 import '../people/picker.dart';
 import '../storage/db.dart';
 import 'holding_change.dart';
+import 'variations.dart';
 
 const rights = {
   'ownership': 'Piena proprietà',
@@ -739,7 +740,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
     String? help,
     String? historicalFact,
   }) => DropdownButtonFormField<String>(
-    key: ValueKey(field),
+    key: ValueKey((field, title[field])),
     initialValue: title[field] == null
         ? (facts.contains(historicalFact) ? 'true' : 'unknown')
         : '${title[field]}',
@@ -922,8 +923,7 @@ class _HoldingWizardState extends State<HoldingWizard> {
         ],
         onChanged: (v) => setState(() {
           if (v != title['right_type']) {
-            title.remove('complement_group');
-            title['right_type'] = v;
+            title = titleWithRight(title, v)..remove('complement_group');
           }
         }),
       ),
@@ -1063,28 +1063,9 @@ class _HoldingWizardState extends State<HoldingWizard> {
                 DropdownMenuItem(value: e.key, child: Text(usageChoice(e.key))),
             ],
             onChanged: (v) => setState(() {
-              title['usage'] = v;
-              title['confirmed'] = 0;
+              if (title['usage'] == v) return;
+              title = titleWithUsage(title, v);
               title['usage_declared'] = v != null && v != 'other';
-              title.remove('occupants');
-              title['facts'] = <String>[];
-              for (final field in [
-                'agreed_contract',
-                'tenant_main_confirmed',
-                'contract_registered',
-                'agreed_documented',
-                'reception_provider',
-                'public_housing',
-                'commercial_works_zone',
-                'retired_care',
-                'force_majeure',
-                'former_main_home',
-                'natural_disaster',
-              ]) {
-                title.remove(field);
-              }
-              title.remove('main_home');
-              title.remove('included_appurtenances');
             }),
           ),
         if (kind != 'fabbricato' ||
@@ -1205,7 +1186,12 @@ class _HoldingWizardState extends State<HoldingWizard> {
                   child: Text('Per studenti · art. 5, commi 2 e 3'),
                 ),
               ],
-              onChanged: (v) => setState(() => title['agreed_contract'] = v),
+              onChanged: (v) => setState(() {
+                if (title['agreed_contract'] != v) {
+                  title['agreed_contract'] = v;
+                  title.remove('agreed_documented');
+                }
+              }),
             ),
             if (title['agreed_contract'] == 'art2' && asks('tenant_main'))
               declaration(

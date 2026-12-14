@@ -15,7 +15,8 @@ import '../imu/mef_policy.dart';
 import 'fiscal_rules.dart';
 import '../assets/shares.dart';
 import '../assets/variations.dart';
-import '../civil_date.dart' show parseDate, documentReference;
+import '../civil_date.dart'
+    show parseDate, documentReference, currentRavvedimentoDate;
 import '../people/identity.dart';
 import '../people/iban.dart';
 
@@ -1195,8 +1196,20 @@ class Archive {
       }
     }
     for (final item in titles) {
-      final next = item.after;
-      if (next == null) continue;
+      final after = item.after;
+      if (after == null) continue;
+      final next = event == 'rent' && after['contract_facts_reentered'] != true
+          ? withoutContractConfirmation(after)
+          : after;
+      if (event == 'rent_existing' &&
+          (!rentalUses.contains(item.before?['usage']) ||
+              (rentalUses.contains(next['usage']) &&
+                  item.before?['usage'] != next['usage'] &&
+                  next['contract_registered'] == true))) {
+        throw StateError(
+          'Registra il nuovo contratto o il cambio di conduttore.',
+        );
+      }
       if (next['complement_group'] != null &&
           complementOf(next['right_type'] as String?) == null) {
         throw StateError(
@@ -1246,9 +1259,19 @@ class Archive {
   ''',
       [id],
     );
-    for (final row in rows)
-      row.addAll(jsonDecode(row.remove('details') as String) as Json);
+    for (final row in rows) {
+      final facts = jsonDecode(row.remove('details') as String) as Json;
+      row.addAll(_scopedTitleFacts(facts, row['usage']));
+    }
     return rows;
+  }
+
+  static Json _scopedTitleFacts(Json facts, Object? usage) {
+    // The pre-audit draft used 'rent' for both replacements and continuations.
+    // These records give no assurance that their contract answers were reviewed.
+    return facts['legal_event'] == 'rent' && rentalUses.contains(usage)
+        ? withoutContractConfirmation(facts)
+        : facts;
   }
 
   Future<void> transferHolding(
@@ -1585,7 +1608,10 @@ class Archive {
               'farmland_exemption',
               'inside_farmland_zone',
             ])
-              if (title[field] != null) field: title[field],
+              if (title[field] != null)
+                field: field == 'legal_event' && title[field] == 'rent'
+                    ? 'rent_new'
+                    : title[field],
           }),
           title['main_home'],
         ],
@@ -1785,11 +1811,15 @@ class Archive {
           )
           .toList()
           .reversed;
-      final facts = jsonDecode(t['details'] as String) as Json;
+      final facts = _scopedTitleFacts(
+        jsonDecode(t['details'] as String) as Json,
+        t['usage'],
+      );
+      final confirmed = (facts['confirmed'] ?? t['confirmed']) == 1;
       // La conferma del wizard v1 esigeva già questo requisito di locazione.
       final declaredFacts =
           facts['facts'] ??
-          (facts.isEmpty && t['usage'] == 'agreed_rent' && t['confirmed'] == 1
+          (facts.isEmpty && t['usage'] == 'agreed_rent' && confirmed
               ? ['tenant_main']
               : <String>[]);
 
@@ -1825,7 +1855,7 @@ class Archive {
           'circumstances_confirmed':
               t['kind'] == 'area' ||
               (t['kind'] == 'terreno' &&
-                  (t['confirmed'] == 1 ||
+                  (confirmed ||
                       facts['farmland_exemption'] is bool ||
                       facts['inside_farmland_zone'] is bool ||
                       (declaredFacts as List).contains(
@@ -1833,7 +1863,7 @@ class Archive {
                       ))) ||
               t['right'] == 'bare' ||
               (t['kind'] == 'fabbricato' && t['usage'] == 'available') ||
-              t['confirmed'] == 1 ||
+              confirmed ||
               facts['usage_declared'] == true,
           if (t['kind'] == 'terreno')
             for (final name in ['farmland_exemption', 'inside_farmland_zone'])
@@ -2409,6 +2439,7 @@ class Archive {
     Json input, {
     FiscalRules? fiscalRules,
     bool requireOrigin = false,
+    DateTime? now,
   }) async {
     final active = fiscalRules ?? rules;
     Json blocked(String code) => {
@@ -2419,10 +2450,14 @@ class Archive {
     final origin = request.remove('calculation_id');
     if (fiscalRecoveryPending) return blocked('fiscal_recovery_pending');
     if (origin != null || requireOrigin) {
-      if (origin is! String ||
-          !await _currentDebt(persona, origin, input, active)) {
-        return blocked('stale_ravvedimento_debt');
-      }
+      if (origin is! String) return blocked('stale_ravvedimento_debt');
+      final issue = await _ravvedimentoDebtIssue(
+        persona,
+        origin,
+        input,
+        active,
+      );
+      if (issue != null) return blocked(issue);
     }
     final year = input['year'] as int;
     final code = input['comune'] as String;
@@ -2460,7 +2495,10 @@ class Archive {
       'input': {...request, 'payments': payments},
     });
     if (result['status'] == 'ok') {
+      final dateCurrent = currentRavvedimentoDate(input['date'], now: now);
+      if (!dateCurrent) result['payment_date_elapsed'] = true;
       result['payment_candidate'] =
+          dateCurrent &&
           origin != null &&
           result['boundary_review_required'] != true &&
           (result['rows'] as List).isNotEmpty;
@@ -2468,7 +2506,7 @@ class Archive {
     return result;
   }
 
-  Future<bool> _currentDebt(
+  Future<String?> _ravvedimentoDebtIssue(
     String persona,
     String origin,
     Json input,
@@ -2481,13 +2519,13 @@ class Archive {
     if (saved == null ||
         (input['phase'] == 'saldo' && saved['phase'] != 'saldo') ||
         saved['phase'] == 'annual')
-      return false;
+      return 'stale_ravvedimento_debt';
     final fresh = await currentCalculation(
       saved,
       fiscalRules: active,
       forPayment: false,
     );
-    if (fresh == null) return false;
+    if (fresh == null) return 'stale_ravvedimento_debt';
     final row = (fresh['rows'] as List)
         .cast<Json>()
         .where(
@@ -2496,9 +2534,15 @@ class Archive {
               row['tributo'] == input['tributo'],
         )
         .firstOrNull;
-    if (row == null || row['debt_verified'] != true) return false;
+    if (row == null || row['assessment_verified'] != true) {
+      return 'stale_ravvedimento_debt';
+    }
     final advance = input['phase'] == 'acconto';
-    return input['due_cents'] ==
+    if (row[advance ? 'advance_reconciled' : 'balance_reconciled'] != true) {
+      return 'unallocated_late';
+    }
+    final matches =
+        input['due_cents'] ==
             row[advance ? 'advance_cents' : 'saldo_due_cents'] &&
         input['count'] ==
             (advance ? row['advance_count'] ?? row['count'] : row['count']) &&
@@ -2507,6 +2551,7 @@ class Archive {
             (advance
                 ? row['advance_deduction_cents'] ?? 0
                 : row['deduction_cents']);
+    return matches ? null : 'stale_ravvedimento_debt';
   }
 
   Future<void> flagRavvedimento(String persona, Json input, Json result) =>
@@ -2518,8 +2563,7 @@ class Archive {
         );
         if (fresh['payment_candidate'] != true ||
             ((fresh['rows'] as List?)?.isEmpty ?? true) ||
-            jsonEncode(fresh) != jsonEncode(result) ||
-            (input['date'] as String).compareTo(civil(DateTime.now())) < 0) {
+            jsonEncode(fresh) != jsonEncode(result)) {
           throw StateError('Aggiorna il ravvedimento e la data di versamento.');
         }
         await _private.customStatement(
@@ -2552,10 +2596,14 @@ class Archive {
     String receipt,
   ) => _private.transaction(() async {
     final fresh = await previewRavvedimento(persona, input);
+    Json receiptAmounts(Json result) => {...result}
+      ..remove('payment_candidate')
+      ..remove('payment_date_elapsed');
     if (fresh['status'] != 'ok' ||
         fresh['boundary_review_required'] == true ||
         fresh['payment_total_cents'] == null ||
-        jsonEncode(fresh) != jsonEncode(preview)) {
+        jsonEncode(receiptAmounts(fresh)) !=
+            jsonEncode(receiptAmounts(preview))) {
       throw StateError(
         'Il prospetto è cambiato. Calcola di nuovo il ravvedimento.',
       );
@@ -2612,27 +2660,39 @@ class Archive {
     }
   }
 
+  static const _backupMaxBytes = 100 * 1024 * 1024;
+
+  static void _validateMefBackup(String name, Uint8List data) {
+    final document = jsonDecode(utf8.decode(data)) as Json;
+    if ('${document['year']}-${document['comune']}.json' != name) {
+      throw StateError(
+        'La cache MEF non corrisponde al Comune e all’anno dichiarati.',
+      );
+    }
+  }
+
   Future<Uint8List> backup() async {
     final temp = File(p.join(location.path, 'backup-${newId()}.stage'));
     try {
       await _private.customStatement('VACUUM INTO ?', [temp.path]);
+      _validateDb(temp, privateDb: true);
+      final public = File(p.join(location.path, 'public.sqlite'));
+      _validateDb(public, privateDb: false);
       final sources = {
         'private.sqlite': await temp.readAsBytes(),
-        'public.sqlite': await File(
-          p.join(location.path, 'public.sqlite'),
-        ).readAsBytes(),
+        'public.sqlite': await public.readAsBytes(),
+        ...await fiscalStore.backupEntries(),
       };
       await for (final entry in mef.files()) {
-        sources['mef-v1/${p.basename(entry.path)}'] = await entry.readAsBytes();
+        final name = p.basename(entry.path);
+        final data = await entry.readAsBytes();
+        _validateMefBackup(name, data);
+        sources['mef-v1/$name'] = data;
       }
-      for (final entry in await fiscalStore.backupFiles()) {
-        sources['fiscal-rules/${p.basename(entry.path)}'] = await entry
-            .readAsBytes();
-      }
-      return Uint8List.fromList(
+      final bytes = Uint8List.fromList(
         utf8.encode(
           jsonEncode({
-            'format': 3,
+            'format': 4,
             'files': sources.map(
               (key, bytes) => MapEntry(key, {
                 'sha256': checksum(bytes),
@@ -2642,16 +2702,20 @@ class Archive {
           }),
         ),
       );
+      if (bytes.length > _backupMaxBytes) {
+        throw StateError('Il backup supera la dimensione ripristinabile.');
+      }
+      return bytes;
     } finally {
       if (await temp.exists()) await temp.delete();
     }
   }
 
   Future<Archive> restore(Uint8List bytes) async {
-    if (bytes.length > 100 * 1024 * 1024)
+    if (bytes.length > _backupMaxBytes)
       throw StateError('Backup troppo grande.');
     final backup = jsonDecode(utf8.decode(bytes)) as Json;
-    if (![1, 2, 3].contains(backup['format']))
+    if (![1, 2, 3, 4].contains(backup['format']))
       throw StateError('Versione del backup non supportata.');
     final name = newId();
     final staging = await Directory(p.join(root.path, name)).create();
@@ -2668,10 +2732,47 @@ class Archive {
         _validateDb(target, privateDb: file == 'private.sqlite');
       }
       final restoredStore = FiscalRuleStore(staging);
-      for (final installedPack in await fiscalStore.backupFiles()) {
+      Future<void> mergeFiscalEntry(
+        String name,
+        Uint8List data, {
+        bool recovery = false,
+      }) async {
+        if (data.length > FiscalRuleStore.maxBytes) {
+          throw StateError(
+            'Il backup contiene un pacchetto fiscale troppo grande.',
+          );
+        }
+        final pack = await restoredStore.verifyStored(name, data);
+        final conflict = FiscalRuleStore.conflictName(name);
+        if (backup['format'] == 4 && recovery != (conflict || pack == null)) {
+          throw StateError(
+            'Lo stato del pacchetto fiscale nel backup è incoerente.',
+          );
+        }
         await restoredStore.directory.create();
-        await installedPack.copy(
-          p.join(restoredStore.directory.path, p.basename(installedPack.path)),
+        final target = File(p.join(restoredStore.directory.path, name));
+        if (await target.exists()) {
+          final original = await restoredStore.verifyStored(
+            name,
+            await target.readAsBytes(),
+          );
+          if (original != null &&
+              pack != null &&
+              original.integrity != pack.integrity) {
+            throw StateError(
+              'Due pacchetti fiscali dichiarano la stessa versione.',
+            );
+          }
+          if (original != null || pack == null) return;
+        }
+        await target.writeAsBytes(data, flush: true);
+      }
+
+      for (final entry in (await fiscalStore.backupEntries()).entries) {
+        await mergeFiscalEntry(
+          p.basename(entry.key),
+          entry.value,
+          recovery: entry.key.startsWith('fiscal-recovery/'),
         );
       }
       if (backup['format'] != 1) {
@@ -2684,13 +2785,14 @@ class Archive {
               path.length == 2 &&
               path.first == 'mef-v1' &&
               MefRates.cacheName(path.last);
-          final isConflict =
-              path.length == 2 && FiscalRuleStore.conflictName(path.last);
+          final recovery = path.length == 2 && path.first == 'fiscal-recovery';
           final isRules =
-              backup['format'] == 3 &&
               path.length == 2 &&
-              path.first == 'fiscal-rules' &&
-              (FiscalRuleStore.fileName(path.last) || isConflict);
+              (path.first == 'fiscal-rules' &&
+                      [3, 4].contains(backup['format']) ||
+                  recovery && backup['format'] == 4) &&
+              (FiscalRuleStore.fileName(path.last) ||
+                  FiscalRuleStore.conflictName(path.last));
           if (!isMef && !isRules) {
             throw StateError(
               'Il backup contiene un percorso non riconosciuto.',
@@ -2702,36 +2804,9 @@ class Archive {
             throw StateError('Il backup contiene dati danneggiati.');
           }
           if (isRules) {
-            final pack = await restoredStore.verify(data);
-            if ('${pack.version}.${isConflict ? 'conflict' : 'json'}' !=
-                path.last) {
-              throw StateError(
-                'Il pacchetto fiscale del backup ha una versione incoerente.',
-              );
-            }
-            await restoredStore.directory.create();
-            final target = File(
-              p.join(restoredStore.directory.path, path.last),
-            );
-            if (await target.exists()) {
-              final original = await restoredStore.verify(
-                await target.readAsBytes(),
-              );
-              if (pack.integrity != original.integrity) {
-                throw StateError(
-                  'Due pacchetti fiscali dichiarano la stessa versione.',
-                );
-              }
-            } else {
-              await target.writeAsBytes(data, flush: true);
-            }
+            await mergeFiscalEntry(path.last, data, recovery: recovery);
           } else {
-            final document = jsonDecode(utf8.decode(data)) as Json;
-            if ('${document['year']}-${document['comune']}.json' != path.last) {
-              throw StateError(
-                'La cache MEF non corrisponde al Comune e all’anno dichiarati.',
-              );
-            }
+            _validateMefBackup(path.last, data);
             await cache.create();
             await File(
               p.join(cache.path, path.last),
@@ -2739,26 +2814,9 @@ class Archive {
           }
         }
       }
-      for (final entry in await restoredStore.backupFiles()) {
-        final name = p.basename(entry.path);
-        if (!FiscalRuleStore.conflictName(name)) continue;
-        final other = File(
-          entry.path.replaceFirst(RegExp(r'\.conflict$'), '.json'),
-        );
-        final original = await restoredStore.verify(await other.readAsBytes());
-        final alternate = await restoredStore.verify(await entry.readAsBytes());
-        if (original.version != alternate.version ||
-            original.integrity == alternate.integrity) {
-          throw StateError(
-            'Il backup ha un conflitto fiscale privo di riscontro.',
-          );
-        }
-      }
       final latest = await restoredStore.latest();
-      if (latest != null && !latest.years.toSet().containsAll(rules.years)) {
-        throw StateError(
-          'Il backup deve conservare le annualità già supportate.',
-        );
+      if (latest != null && latest.version >= rules.version) {
+        FiscalRuleStore.checkUpgrade(latest, rules);
       }
       // Il catalogo è ricostruibile dagli asset distribuiti.
       await File(

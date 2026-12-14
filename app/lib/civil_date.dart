@@ -20,3 +20,19 @@ bool documentReference(String source) {
   return link?.hasScheme != true ||
       (link?.scheme == 'https' && link!.host.isNotEmpty);
 }
+
+bool currentRavvedimentoDate(Object? date, {DateTime? now}) =>
+    date is String &&
+    parseDate(date) == date &&
+    date.compareTo(
+          (now ?? DateTime.now()).toIso8601String().substring(0, 10),
+        ) >=
+        0;
+
+void requireCurrentRavvedimentoDate(Object? date) {
+  if (!currentRavvedimentoDate(date)) {
+    throw StateError(
+      'Aggiorna la data prevista di versamento del ravvedimento.',
+    );
+  }
+}

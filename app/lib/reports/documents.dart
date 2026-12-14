@@ -18,15 +18,21 @@ Future<pw.ThemeData> _documentTheme() async => pw.ThemeData.withFont(
   bold: pw.Font.ttf(await rootBundle.load('assets/Roboto-Bold.ttf')),
 );
 
-Future<void> exportPdf(Uint8List bytes, String name) async {
+Future<void> exportPdf(
+  Uint8List bytes,
+  String name, {
+  void Function()? beforeWrite,
+}) async {
   final location = await getSaveLocation(
     suggestedName: name,
     acceptedTypeGroups: const [
       XTypeGroup(label: 'PDF', extensions: ['pdf']),
     ],
   );
-  if (location != null)
+  if (location != null) {
+    beforeWrite?.call();
     await File(location.path).writeAsBytes(bytes, flush: true);
+  }
 }
 
 Future<Uint8List> analytical(

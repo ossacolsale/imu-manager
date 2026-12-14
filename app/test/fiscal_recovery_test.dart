@@ -36,6 +36,7 @@ void main() {
         Json? mef,
         String? id,
         bool obsolete = false,
+        String? revision,
       }) async {
         final payload = utf8.encode(
           jsonEncode({
@@ -51,6 +52,7 @@ void main() {
             },
 
             'mef': mef ?? policies,
+            if (revision != null) 'revision_source': revision,
           }),
         );
         final signature = await signer.sign(payload, keyPair: key);
@@ -117,6 +119,26 @@ void main() {
       await first.install(fifth, installed);
       expect((await second.scan()).pack?.version, 5);
       expect((await second.scan()).recoveryPending, isFalse);
+      const revision = 'https://comune.example/revisione';
+      final sixth = await first.install(
+        await signed(6, obsolete: true, revision: revision),
+        installed,
+      );
+      expect(sixth.bundle['month_rules'], isEmpty);
+      final implicitReversion = await signed(7);
+      expect((await second.verify(implicitReversion)).version, 7);
+      await expectLater(
+        second.install(implicitReversion, installed),
+        throwsStateError,
+      );
+      expect((await second.scan()).pack?.version, 6);
+      expect(
+        (await second.install(
+          await signed(7, revision: revision),
+          sixth,
+        )).version,
+        7,
+      );
     },
   );
 }

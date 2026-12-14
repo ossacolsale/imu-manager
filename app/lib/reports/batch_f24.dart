@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import '../civil_date.dart' show requireCurrentRavvedimentoDate;
 import '../imu/calculations.dart';
 import '../imu/advance_mode.dart';
 import '../imu/civil_input.dart';
@@ -331,7 +332,7 @@ class _BatchF24State extends State<BatchF24> {
                       'Già pagato secondo i versamenti registrati.';
                   continue;
                 }
-                if (civil(planned).compareTo(civil(date)) < 0 ||
+                if (current['payment_candidate'] != true ||
                     jsonEncode(current) != item['result']) {
                   outcomes[label] = 'Aggiorna data e importo del ravvedimento.';
                   continue;
@@ -474,6 +475,13 @@ class _BatchF24State extends State<BatchF24> {
           (produced.length == 1
               ? personFileLabel(produced.single.$2)
               : 'Selezione');
+      void checkPaymentDates() {
+        if (phase != 'ravvedimento') return;
+        for (final (result, _, _) in produced) {
+          requireCurrentRavvedimentoDate(result['date']);
+        }
+      }
+
       if (format == 'pdf') {
         final destination = await getSaveLocation(
           suggestedName: exportName('F24', packageLabel, year, phase, 'pdf'),
@@ -482,6 +490,7 @@ class _BatchF24State extends State<BatchF24> {
         final bytes = await officialF24([
           for (final (result, person, _) in produced) (result, person),
         ], qr: qr);
+        checkPaymentDates();
         await File(destination.path).writeAsBytes(bytes, flush: true);
       } else {
         final String? directory;
@@ -505,7 +514,7 @@ class _BatchF24State extends State<BatchF24> {
         }
         final files = zip.Archive();
         final names = <String>{};
-        for (final (_, person, bytes) in produced) {
+        for (final (result, person, bytes) in produced) {
           final name = uniqueExportName(
             exportName(
               format == 'f24a0' ? 'F24A0' : 'F24',
@@ -522,6 +531,9 @@ class _BatchF24State extends State<BatchF24> {
               outcomes[personName(person)] = 'Esiste già $name.';
               continue;
             }
+            if (phase == 'ravvedimento') {
+              requireCurrentRavvedimentoDate(result['date']);
+            }
             await dest.writeAsBytes(bytes!, flush: true);
           } else {
             files.addFile(zip.ArchiveFile.bytes(name, bytes!));
@@ -529,6 +541,7 @@ class _BatchF24State extends State<BatchF24> {
         }
         if (zipFile != null) {
           final bytes = zip.ZipEncoder().encode(files);
+          checkPaymentDates();
           await File(
             zipFile.path,
           ).writeAsBytes(Uint8List.fromList(bytes), flush: true);

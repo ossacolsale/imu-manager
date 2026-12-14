@@ -29,12 +29,14 @@ class FiscalRules {
     required this.mef,
     this.version = 0,
     this.integrity,
+    this.revisionSource,
   });
 
   final Json bundle;
   final Map<int, MefPolicy> mef;
   final int version;
   final String? integrity;
+  final String? revisionSource;
   List<int> get years =>
       (bundle['years'] as List).cast<int>().toList()
         ..sort((a, b) => b.compareTo(a));
@@ -137,13 +139,6 @@ class FiscalRuleStore {
           'Schema delle regole incompatibile con la versione del pacchetto.',
         );
       }
-      if (version > bundledFiscalVersion) {
-        await _checkHistoricalRevision(
-          bundle,
-          document['mef'] as Json,
-          document['revision_source'],
-        );
-      }
       if (bundle['calendar'] is! List) {
         throw StateError(
           'Il pacchetto deve dichiarare il calendario delle rate.',
@@ -161,12 +156,33 @@ class FiscalRuleStore {
       }
       final years = (bundle['years'] as List).cast<int>();
       final mef = MefPolicy.parse(document['mef'] as Json, years);
-      return FiscalRules(
+      final pack = FiscalRules(
         bundle: bundle,
         mef: mef,
         version: version,
         integrity: digest,
+        revisionSource: document['revision_source'] as String?,
       );
+      if (version > bundledFiscalVersion) {
+        final baseline =
+            jsonDecode(await rootBundle.loadString('assets/rules.json'))
+                as Json;
+        final policy =
+            jsonDecode(await rootBundle.loadString('assets/mef_policy.json'))
+                as Json;
+        checkUpgrade(
+          pack,
+          FiscalRules(
+            bundle: baseline,
+            mef: MefPolicy.parse(
+              policy,
+              (baseline['years'] as List).cast<int>(),
+            ),
+            version: bundledFiscalVersion,
+          ),
+        );
+      }
+      return pack;
     } on FormatException {
       throw StateError('Formato del pacchetto fiscale non valido.');
     } on TypeError {
@@ -176,19 +192,14 @@ class FiscalRuleStore {
     }
   }
 
-  Future<void> _checkHistoricalRevision(
-    Json rules,
-    Json mef,
-    Object? source,
-  ) async {
-    final baseline =
-        jsonDecode(await rootBundle.loadString('assets/rules.json')) as Json;
-    final policy =
-        jsonDecode(await rootBundle.loadString('assets/mef_policy.json'))
-            as Json;
-    final lastYear = (baseline['years'] as List).cast<int>().reduce(
-      (a, b) => a > b ? a : b,
-    );
+  static void checkUpgrade(FiscalRules incoming, FiscalRules previous) {
+    if (!incoming.years.toSet().containsAll(previous.years)) {
+      throw StateError(
+        'Il pacchetto deve conservare le annualità già supportate.',
+      );
+    }
+    if (incoming.version <= previous.version) return;
+    final lastYear = previous.years.first;
     Json projection(Json bundle, Json policies) => {
       for (final section in [
         'rates',
@@ -210,10 +221,14 @@ class FiscalRuleStore {
           if (int.parse(entry.key) <= lastYear) entry.key: entry.value,
       },
     };
-    if (jsonEncode(_canonical(projection(rules, mef))) ==
-        jsonEncode(_canonical(projection(baseline, policy))))
+    Json historical(FiscalRules pack) => projection(pack.bundle, {
+      for (final entry in pack.mef.entries) '${entry.key}': entry.value.data,
+    });
+    if (jsonEncode(_canonical(historical(incoming))) ==
+        jsonEncode(_canonical(historical(previous)))) {
       return;
-    final link = source is String ? Uri.tryParse(source) : null;
+    }
+    final link = Uri.tryParse(incoming.revisionSource ?? '');
     if (link?.scheme != 'https' || link!.host.isEmpty) {
       throw StateError(
         'Le modifiche alle regole storiche richiedono una fonte esplicita nella revisione firmata.',
@@ -229,25 +244,47 @@ class FiscalRuleStore {
     _ => value,
   };
 
-  Future<List<File>> files() async {
+  Future<List<File>> backupFiles() async {
     if (!await directory.exists()) return [];
     final found = await directory
         .list(followLinks: false)
-        .where((entry) => entry is File && fileName(p.basename(entry.path)))
+        .where((entry) {
+          final name = p.basename(entry.path);
+          return entry is File && (fileName(name) || conflictName(name));
+        })
         .cast<File>()
         .toList();
-    int version(File f) => int.parse(p.basenameWithoutExtension(f.path));
-    return found..sort((a, b) => version(b).compareTo(version(a)));
+    return found..sort((a, b) => _version(b).compareTo(_version(a)));
   }
 
-  Future<List<File>> backupFiles() async {
-    final packs = await files();
-    return [
-      for (final pack in packs) ...[
-        pack,
-        if (await _conflict(_version(pack)).exists()) _conflict(_version(pack)),
-      ],
-    ];
+  Future<List<File>> files() async => (await backupFiles())
+      .where((file) => fileName(p.basename(file.path)))
+      .toList();
+
+  Future<Map<String, Uint8List>> backupEntries() => _serialize(() async {
+    final entries = <String, Uint8List>{};
+    for (final file in await backupFiles()) {
+      if (await file.length() > maxBytes) {
+        throw StateError(
+          'Il backup contiene un pacchetto fiscale troppo grande.',
+        );
+      }
+      final bytes = await file.readAsBytes();
+      final name = p.basename(file.path);
+      final pack = await verifyStored(name, bytes);
+      entries['${pack == null || conflictName(name) ? 'fiscal-recovery' : 'fiscal-rules'}/$name'] =
+          bytes;
+    }
+    return entries;
+  });
+
+  Future<FiscalRules?> verifyStored(String name, Uint8List bytes) async {
+    try {
+      final pack = await verify(bytes);
+      return name == '${pack.version}${p.extension(name)}' ? pack : null;
+    } on StateError {
+      return null;
+    }
   }
 
   static int _version(File file) =>
@@ -270,10 +307,15 @@ class FiscalRuleStore {
 
   Future<({FiscalRules? pack, bool recoveryPending})> scan() async {
     var pending = false;
-    for (final file in await files()) {
+    final stored = await backupFiles();
+    final conflicts = {
+      for (final file in stored)
+        if (conflictName(p.basename(file.path))) _version(file),
+    };
+    for (final file in stored) {
       if (_version(file) < bundledFiscalVersion) continue;
       try {
-        if (await _conflict(_version(file)).exists()) {
+        if (conflicts.contains(_version(file))) {
           pending = true;
           continue;
         }
@@ -289,10 +331,13 @@ class FiscalRuleStore {
 
   Future<FiscalRules?> latest() async => (await scan()).pack;
 
-  Future<FiscalRules> install(Uint8List bytes, FiscalRules active) {
+  Future<FiscalRules> install(Uint8List bytes, FiscalRules active) =>
+      _serialize(() => _install(bytes, active));
+
+  Future<T> _serialize<T>(Future<T> Function() action) {
     final key = p.normalize(directory.absolute.path);
     final previous = _installing[key] ?? Future<void>.value();
-    final installing = previous.then((_) => _install(bytes, active));
+    final installing = previous.then((_) => action());
     late final Future<void> settled;
     settled = installing
         .then<void>((_) {}, onError: (Object _) {})
@@ -316,8 +361,11 @@ class FiscalRuleStore {
     ).open(mode: FileMode.append);
     try {
       await lock.lock(FileLock.blockingExclusive);
-      final highest = (await files()).firstOrNull;
-      final highestVersion = highest == null ? 0 : _version(highest);
+      final stored = await backupFiles();
+      final highest = stored
+          .where((file) => fileName(p.basename(file.path)))
+          .firstOrNull;
+      final highestVersion = stored.isEmpty ? 0 : _version(stored.first);
       if (pack.version < active.version || pack.version < highestVersion) {
         throw StateError('Questo aggiornamento è già installato o superato.');
       }
@@ -327,7 +375,7 @@ class FiscalRuleStore {
           'Versione in conflitto. Serve una versione ufficiale successiva.',
         );
       }
-      if (highest != null && pack.version == highestVersion) {
+      if (highest != null && pack.version == _version(highest)) {
         FiscalRules? installed;
         try {
           installed = await _read(highest);
@@ -350,8 +398,10 @@ class FiscalRuleStore {
         return active;
       }
       final current = await latest();
-      if (current != null && !pack.years.toSet().containsAll(current.years)) {
-        throw StateError('L’aggiornamento non conserva le annualità attive.');
+      if (current != null && current.version >= active.version) {
+        checkUpgrade(pack, current);
+      } else {
+        checkUpgrade(pack, active);
       }
       final staging = await directory.createTemp('.staging-');
       try {

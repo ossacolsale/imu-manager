@@ -17,7 +17,8 @@ const _events = {
   'donation': 'Donazione',
   'inheritance': 'Successione con quote definite',
   'home': 'Cambio di abitazione principale',
-  'rent': 'Locazione o comodato',
+  'rent': 'Nuova locazione, nuovo conduttore o comodato',
+  'rent_existing': 'Variazione del contratto con lo stesso conduttore',
   'cadastral': 'Variazione catastale',
   'right': 'Variazione dei diritti reali',
   'benefit': 'Agevolazioni, esenzioni e altre condizioni',
@@ -30,7 +31,9 @@ Widget _select(
   Map<String, String> choices,
   ValueChanged<String?> set, {
   String? value,
+  Key? key,
 }) => DropdownButtonFormField<String>(
+  key: key,
   initialValue: choices.containsKey(value) ? value : null,
   isExpanded: true,
   decoration: InputDecoration(labelText: label),
@@ -478,6 +481,13 @@ class _HoldingChangeState extends State<HoldingChange> {
             .firstOrNull
             ?.after ??
         row;
+    if (event == 'rent_existing' && !rentalUses.contains(prior['usage'])) {
+      await showProblem(
+        context,
+        StateError('Nel periodo scelto serve un contratto già in essere.'),
+      );
+      return;
+    }
     final next = await editTitle(context, event, asset, prior);
     if (next != null && mounted)
       setState(() {
@@ -851,8 +861,20 @@ Future<Json?> editTitle(
   Json asset,
   Json prior,
 ) {
-  final next = Json.of(prior);
-  final facts = (next['facts'] as List? ?? []).cast<String>().toSet();
+  final newContract = event == 'rent';
+  final contractChange = newContract || event == 'rent_existing';
+  if (event == 'rent_existing' && !rentalUses.contains(prior['usage'])) {
+    throw StateError('Nel periodo scelto serve un contratto già in essere.');
+  }
+  var next = newContract && prior['contract_facts_reentered'] != true
+      ? withoutContractConfirmation(prior)
+      : Json.of(prior);
+  var facts = (next['facts'] as List? ?? []).cast<String>().toSet();
+  void applyFacts(Json updated) {
+    next = updated;
+    facts = (next['facts'] as List? ?? []).cast<String>().toSet();
+  }
+
   final advanced = event == 'advanced';
   final building = asset['kind'] == 'fabbricato';
   return _edit<Json>(
@@ -866,6 +888,7 @@ Future<Json?> editTitle(
           () => next[key] = value == 'unknown' ? null : value == 'true',
         ),
         value: next[key]?.toString() ?? 'unknown',
+        key: ValueKey((key, next['usage'], next[key])),
       );
       Widget fact(String key) => CheckboxListTile(
         value: facts.contains(key),
@@ -884,10 +907,14 @@ Future<Json?> editTitle(
             _select(
               'Diritto reale',
               rights,
-              (value) => next['right_type'] = value,
+              (value) => update(
+                () => applyFacts(
+                  titleWithRight({...next, 'facts': facts.toList()}, value),
+                ),
+              ),
               value: next['right_type'] as String?,
             ),
-          if (building && (advanced || event == 'rent')) ...[
+          if (building && (advanced || contractChange)) ...[
             _select(
               'Destinazione successiva',
               {
@@ -899,24 +926,11 @@ Future<Json?> editTitle(
                 ])
                   use: usages[use]!,
               },
-              (value) => update(() {
-                if (next['usage'] == value) return;
-                next['usage'] = value;
-                next['confirmed'] = 0;
-                next['usage_declared'] = false;
-                for (final field in [
-                  'main_home',
-                  'included_appurtenances',
-                  'occupants',
-                  'agreed_contract',
-                  'tenant_main_confirmed',
-                  'agreed_documented',
-                  'contract_registered',
-                ]) {
-                  next.remove(field);
-                }
-                facts.removeAll(['tenant_main', 'qualified_loan']);
-              }),
+              (value) => update(
+                () => applyFacts(
+                  titleWithUsage({...next, 'facts': facts.toList()}, value),
+                ),
+              ),
               value: next['usage'] as String?,
             ),
             if (['agreed_rent', 'free_rent', 'loan'].contains(next['usage']))
@@ -929,8 +943,14 @@ Future<Json?> editTitle(
                   'transitory': 'Transitorio · art. 5, comma 1',
                   'student': 'Per studenti · art. 5, commi 2 e 3',
                 },
-                (value) => update(() => next['agreed_contract'] = value),
+                (value) => update(() {
+                  if (next['agreed_contract'] != value) {
+                    next['agreed_contract'] = value;
+                    next['agreed_documented'] = null;
+                  }
+                }),
                 value: next['agreed_contract'] as String?,
+                key: ValueKey(('contract', next['usage'])),
               ),
               answer(
                 'agreed_documented',
@@ -997,6 +1017,7 @@ Future<Json?> editTitle(
     },
     () {
       next['facts'] = facts.toList()..sort();
+      if (newContract) next['contract_facts_reentered'] = true;
       if (next['usage'] == 'available' || next['contract_registered'] == true) {
         next['usage_declared'] = true;
       }

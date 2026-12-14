@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../civil_date.dart' show requireCurrentRavvedimentoDate;
 import '../assets/holdings.dart';
 import '../native/engine.dart';
 import '../storage/db.dart';
@@ -334,7 +335,11 @@ class _RavvedimentoState extends State<Ravvedimento> {
                     'Arrotondamento sul rigo F24 ${euro((preview['payment_total_cents'] as int) - (preview['principal_cents'] as int) - (preview['penalty_cents'] as int) - (preview['interest_cents'] as int))}',
                   ),
                 const SizedBox(height: 8),
-                if (preview['payment_candidate'] != true &&
+                if (preview['payment_date_elapsed'] == true)
+                  const Text(
+                    'Data di versamento trascorsa. Scegli una nuova data per emettere un F24.',
+                  )
+                else if (preview['payment_candidate'] != true &&
                     preview['boundary_review_required'] != true)
                   const Text(
                     'Per emettere un F24, apri il ravvedimento dalla rata di una liquidazione aggiornata.',
@@ -357,14 +362,13 @@ class _RavvedimentoState extends State<Ravvedimento> {
                     icon: const Icon(Icons.file_upload_outlined),
                     label: const Text('Esporta F24A0'),
                   ),
-                  if (civil(date).compareTo(civil(DateTime.now())) >= 0)
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : flagForBatch,
-                      icon: const Icon(Icons.folder_zip_outlined),
-                      label: const Text(
-                        'Conferma da pagare e aggiungi alle esportazioni',
-                      ),
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : flagForBatch,
+                    icon: const Icon(Icons.folder_zip_outlined),
+                    label: const Text(
+                      'Conferma da pagare e aggiungi alle esportazioni',
                     ),
+                  ),
                 ],
 
                 if (preview['boundary_review_required'] != true &&
@@ -403,7 +407,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
         entered!,
         requireOrigin: true,
       );
-      if (current['status'] != 'ok' ||
+      if (current['payment_candidate'] != true ||
           current['payment_total_cents'] != result?['payment_total_cents'] ||
           current['principal_cents'] != result?['principal_cents']) {
         throw StateError(
@@ -411,6 +415,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
         );
       }
       final row = (current['rows'] as List).single as Json;
+      requireCurrentRavvedimentoDate(current['date']);
       await Clipboard.setData(
         ClipboardData(
           text: '${f24Line(row)}\nData prevista ${current['date']}',
@@ -460,7 +465,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
         entered!,
         requireOrigin: true,
       );
-      if (current['status'] != 'ok' ||
+      if (current['payment_candidate'] != true ||
           current['payment_total_cents'] != result?['payment_total_cents'] ||
           current['principal_cents'] != result?['principal_cents']) {
         throw StateError(
@@ -480,7 +485,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
         entered!,
         requireOrigin: true,
       );
-      if (fresh['status'] != 'ok' ||
+      if (fresh['payment_candidate'] != true ||
           fresh['payment_total_cents'] != current['payment_total_cents'] ||
           fresh['principal_cents'] != current['principal_cents']) {
         throw StateError(
@@ -504,7 +509,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
               entered!,
               requireOrigin: true,
             );
-            return fresh['status'] == 'ok' &&
+            return fresh['payment_candidate'] == true &&
                 fresh['payment_total_cents'] ==
                     current['payment_total_cents'] &&
                 fresh['principal_cents'] == current['principal_cents'];
@@ -524,6 +529,7 @@ class _RavvedimentoState extends State<Ravvedimento> {
           'ravvedimento',
           'pdf',
         ),
+        beforeWrite: () => requireCurrentRavvedimentoDate(current['date']),
       );
     } catch (e) {
       if (mounted) await showProblem(context, e);

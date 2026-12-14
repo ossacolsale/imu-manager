@@ -23,18 +23,83 @@ typedef ShareTransfer = ({
   Share share,
 });
 
+const rentalUses = {'agreed_rent', 'free_rent', 'loan'};
+
+Json withoutContractConfirmation(Json title) => {
+  ...title,
+  for (final field in [
+    'agreed_contract',
+    'agreed_documented',
+    'contract_registered',
+    'tenant_main_confirmed',
+    'reception_provider',
+  ])
+    field: null,
+  'facts': (title['facts'] as List? ?? const [])
+      .where((fact) => fact != 'tenant_main' && fact != 'qualified_loan')
+      .toList(),
+  'confirmed': 0,
+  'usage_declared': false,
+};
+
+Json titleWithUsage(Json title, String? usage) {
+  if (title['usage'] == usage) return {...title};
+  final next = withoutContractConfirmation(title);
+  return {
+    ...next,
+    'usage': usage,
+    'main_home': null,
+    'included_appurtenances': <String>[],
+    'occupants': null,
+    'residence_date': null,
+    'dwelling_date': null,
+    'retired_care': null,
+    if (usage != 'available')
+      'facts': (next['facts'] as List)
+          .where((fact) => fact != 'pension_abroad')
+          .toList(),
+  };
+}
+
+Json titleWithRight(Json title, String? right) {
+  if (title['right_type'] == right) return {...title};
+  return {
+    ...title,
+    'right_type': right,
+    'farmland_exemption': null,
+    'retired_care': null,
+    'facts': (title['facts'] as List? ?? const [])
+        .where(
+          (fact) => ![
+            'agricultural_exemption',
+            'pension_abroad',
+            'qualified_loan',
+          ].contains(fact),
+        )
+        .toList(),
+  };
+}
+
 TitleVariation reviseTitle(
   Json asset,
   Json before,
   Json changes,
   String effective,
-) => (
-  asset: asset,
-  before: before,
-  after: {...before, ...changes},
-  effective: effective,
-  transferOut: false,
-);
+) {
+  Object? next(String field) =>
+      changes.containsKey(field) ? changes[field] : before[field];
+  final usage = titleWithUsage(before, next('usage') as String?);
+  return (
+    asset: asset,
+    before: before,
+    after: {
+      ...titleWithRight(usage, next('right_type') as String?),
+      ...changes,
+    },
+    effective: effective,
+    transferOut: false,
+  );
+}
 
 List<TitleVariation> planTransfers(
   List<ShareTransfer> transfers,

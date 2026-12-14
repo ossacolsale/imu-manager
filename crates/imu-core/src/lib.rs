@@ -1232,6 +1232,16 @@ fn calculate(mut req: Request) -> Result<Value> {
             .filter(|p| p.documented)
             .map(|p| p.cents)
             .sum::<i64>();
+        // An unknown split of a late advance can reduce the balance only
+        // if its gross amount could bring the credited advance above the amount due.
+        let balance_advance_uncertain = unallocated_advance && paid_advance > advance;
+        let balance_payment_uncertain = req.operation == Operation::Saldo
+            && relevant.clone().any(|p| {
+                p.phase == Operation::Saldo && p.date > saldo_date && !p.principal_confirmed
+            });
+        let advance_reconciled = !unallocated && !unallocated_advance;
+        let balance_reconciled =
+            !unallocated && !balance_advance_uncertain && !balance_payment_uncertain;
         let paid: i64 = relevant.map(|p| p.cents).sum();
         let due = if req.operation == Operation::Acconto {
             advance
@@ -1268,7 +1278,7 @@ fn calculate(mut req: Request) -> Result<Value> {
         let shortage =
             (!regular && !missing && req.as_of > due_date && req.operation != Operation::Annual)
                 .then_some((advance - timely).max(0));
-        let balance = (!missing && req.operation == Operation::Saldo)
+        let balance = (!missing && balance_reconciled && req.operation == Operation::Saldo)
             .then_some((annual - credited_advance.max(advance) - (paid - paid_advance)).max(0));
         if req.operation == Operation::Saldo {
             ordinary_total = ordinary_total.zip(balance).map(|(total, row)| total + row);
@@ -1303,11 +1313,10 @@ fn calculate(mut req: Request) -> Result<Value> {
         } else {
             remaining
         };
-        let debt_verified = !req.fiscal_recovery_pending
+        let assessment_verified = !req.fiscal_recovery_pending
             && !req.simulation_only
             && !pending_publication.iter().any(|e| e.1 == comune)
             && count <= 99
-            && !unallocated
             && !missing
             && match req.operation {
                 Operation::Acconto => {
@@ -1316,12 +1325,17 @@ fn calculate(mut req: Request) -> Result<Value> {
                 Operation::Saldo => regular || req.payments_confirmed,
                 Operation::Annual => false,
             };
+        let debt_verified = assessment_verified
+            && match req.operation {
+                Operation::Acconto => advance_reconciled,
+                Operation::Saldo => balance_reconciled,
+                Operation::Annual => false,
+            };
         let candidate = debt_verified
             && pending_publication.is_empty()
             && count > 0
             && payable % 100 == 0
             && payable <= 999999999
-            && !(unallocated_advance && paid_advance > advance && paid_advance > timely)
             && req.as_of.year() == req.year
             && match req.operation {
                 Operation::Acconto => {
@@ -1338,7 +1352,12 @@ fn calculate(mut req: Request) -> Result<Value> {
                 }
                 Operation::Annual => false,
             };
-        payment_ready &= (payable == 0 && !missing && !unallocated) || candidate;
+        let reconciled_for_phase = match req.operation {
+            Operation::Acconto => advance_reconciled,
+            Operation::Saldo => balance_reconciled,
+            Operation::Annual => false,
+        };
+        payment_ready &= (payable == 0 && !missing && reconciled_for_phase) || candidate;
         if candidate {
             payment_total += payable;
         }
@@ -1358,7 +1377,8 @@ fn calculate(mut req: Request) -> Result<Value> {
             "beneficiary":if tributo=="3925" {"stato"} else {"comune"},
             "annual_cents":(req.operation!=Operation::Acconto).then_some(annual),
             "advance_cents":(!missing_rate && req.operation!=Operation::Annual).then_some(advance),
-            "debt_verified":debt_verified,
+            "debt_verified":debt_verified,"assessment_verified":assessment_verified,
+            "advance_reconciled":advance_reconciled,"balance_reconciled":balance_reconciled,
             "threshold_review":threshold_review,
             "due_cents":due,"paid_cents":matched_paid,"remaining_cents":remaining,"excess_cents":(matched_paid-due).max(0),
             "advance_shortage_cents":shortage,"advance_outstanding_cents":outstanding_advance,
