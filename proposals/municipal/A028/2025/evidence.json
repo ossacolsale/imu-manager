@@ -1,0 +1,169 @@
+{
+  "comune": "A028",
+  "year": 2025,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [],
+  "month_rules": [],
+  "rates": [
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "ordinary",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "main_home",
+      "per_100000": 400,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "building_land",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "productive_d",
+      "per_100000": 760,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10",
+      "category": "D/3"
+    }
+  ],
+  "reviewed": {
+    "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf",
+    "checked_on": "2026-12-14",
+    "sha256": "1a7705f4716b5605eb0ffbadd26aaec00283f6f9d1448dd0ac56a08e721353de",
+    "restrictions": [
+      {
+        "scenario": "ordinary",
+        "reason": "Assimilazione comunale per anziani o disabili",
+        "condition": "retired_care",
+        "assimilates_home": true,
+        "categories": [
+          "A/1",
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7",
+          "A/8",
+          "A/9",
+          "A/11"
+        ]
+      },
+      {
+        "scenario": "loan",
+        "reason": "Esenzione comunale per comodati istituzionali"
+      },
+      {
+        "scenario": "*",
+        "reason": "Esenzione riservata a ONLUS o enti del terzo settore",
+        "condition": "entity_owner"
+      },
+      {
+        "scenario": "ordinary",
+        "reason": "Riduzione per attività in zona preclusa dal traffico per lavori pubblici prolungati",
+        "condition": "commercial_works_zone",
+        "categories": [
+          "A/10",
+          "C/1",
+          "C/3"
+        ]
+      },
+      {
+        "scenario": "productive_d",
+        "reason": "Riduzione per attività in zona preclusa dal traffico per lavori pubblici prolungati",
+        "condition": "commercial_works_zone"
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "comune": "F205",
+  "year": 2026,
+  "license": "CC-BY-4.0",
+  "sources": [
+    {
+      "kind": "official",
+      "url": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf",
+      "reference": "Prospetto 13159, delibera 110 del 18 dicembre 2025, aliquota ordinaria"
+    }
+  ],
+  "coverage": {
+    "rates": "Esempio didattico per un fabbricato ordinario. Soglia e altre fattispecie da verificare prima di proporre la pubblicazione."
+  },
+  "rates": [
+    {
+      "year": 2026,
+      "comune": "F205",
+      "scenario": "ordinary",
+      "category": "C/2",
+      "per_100000": 1140,
+      "minimum": {"cents": 1200, "inclusive": true, "defer_advance": false},
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080ae94ff&nome=13159_DIMUNIC-09mi26f205d.pdf"
+    }
+  ],
+  "tests": [
+    {"asset": {"category": "C/2", "income_cents": 50000}, "annual_cents": 95800}
+  ]
+}

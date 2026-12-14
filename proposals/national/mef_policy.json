@@ -1,0 +1,51 @@
+{
+  "2025": {
+    "approve_by": "2025-09-15",
+    "publish_by": "2025-10-28",
+    "fallback_source": "https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale/Indicazioni-versamento-seconda-rata-IMU-2025.pdf",
+    "base_rates": {
+      "main_home": 500,
+      "rural": 100,
+      "productive_d": 860,
+      "farmland": 760,
+      "building_land": 860,
+      "ordinary": 860,
+      "free_rent": 860,
+      "agreed_rent": 860,
+      "loan": 860
+    }
+  },
+  "2026": {
+    "approve_by": "2026-02-28",
+    "publish_by": "2026-10-28",
+    "deferred_approve_by": "2026-03-31",
+    "deferred_provinces": [
+      "CZ",
+      "CS",
+      "KR",
+      "RC",
+      "VV",
+      "CA",
+      "NU",
+      "OR",
+      "SS",
+      "SU",
+      "CI",
+      "OG",
+      "OT",
+      "VS",
+      "AG",
+      "CL",
+      "CT",
+      "EN",
+      "ME",
+      "PA",
+      "RG",
+      "SR",
+      "TP"
+    ],
+    "fallback_source": "https://www.finanze.gov.it/export/sites/finanze/.galleries/Documenti/Fiscalita-locale/Indicazioni-versamento-seconda-rata-IMU-2026.pdf",
+    "carry_from": 2025,
+    "safeguard_by": "2026-07-31"
+  }
+}

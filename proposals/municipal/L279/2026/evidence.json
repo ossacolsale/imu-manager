@@ -1,0 +1,15 @@
+{
+  "comune": "L279",
+  "year": 2026,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [],
+  "month_rules": [
+    {
+      "year": 2026,
+      "comune": "L279",
+      "tie": "later",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801307f3&nome=78485_CIMUNIC-10fm20l279d.pdf#page=11"
+    }
+  ],
+  "rates": []
+}

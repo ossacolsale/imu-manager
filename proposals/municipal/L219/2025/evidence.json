@@ -1,0 +1,186 @@
+{
+  "comune": "L219",
+  "year": 2025,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [
+    {
+      "year": 2025,
+      "comune": "L219",
+      "territory": "partial",
+      "source": "https://www.comune.torino.it/servizi/imu-calcolo-pagamento-dellimposta-sulle-aree-edificabili-sui-terreni-agricoli · Circolare 9/1993 · D.C.R. Piemonte 826/6658 del 12/05/1988"
+    }
+  ],
+  "month_rules": [],
+  "rates": [
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "main_home",
+      "per_100000": 600,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "building_land",
+      "per_100000": 960,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "ordinary",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20"
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 575,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20",
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ]
+    },
+    {
+      "year": 2025,
+      "comune": "L219",
+      "scenario": "agreed_rent",
+      "per_100000": 575,
+      "minimum_euros": 12,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf · https://www.comune.torino.it/media/6596#page=20",
+      "when": [
+        "student_contract"
+      ]
+    }
+  ],
+  "reviewed": {
+    "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080760bc2&nome=268_DIMUNIC-12to25l219d.pdf",
+    "checked_on": "2026-12-13",
+    "sha256": "b20c2b534c22b96e0a0b85ff4eff25a77ca1ee2a0bff269f89c0a0d52098da08",
+    "restrictions": [
+      {
+        "scenario": "ordinary",
+        "reason": "Assimilazione comunale per anziani o disabili",
+        "categories": [
+          "A/1",
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7",
+          "A/8",
+          "A/9",
+          "A/11"
+        ],
+        "condition": "retired_care",
+        "assimilates_home": true
+      },
+      {
+        "scenario": "productive_d",
+        "reason": "Aliquota per attività di proiezione cinematografica",
+        "categories": [
+          "D/3"
+        ]
+      },
+      {
+        "scenario": "loan",
+        "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+        "categories": [
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7"
+        ],
+        "condition": "reception_provider"
+      },
+      {
+        "scenario": "free_rent",
+        "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+        "categories": [
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7"
+        ],
+        "condition": "reception_provider"
+      },
+      {
+        "scenario": "agreed_rent",
+        "reason": "Aliquota per immobili concessi a soggetti affidatari di servizi di accoglienza",
+        "categories": [
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7"
+        ],
+        "condition": "reception_provider"
+      },
+      {
+        "scenario": "loan",
+        "reason": "Esenzione comunale per immobili concessi in comodato a organizzazioni di volontariato"
+      }
+    ]
+  }
+}

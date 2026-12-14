@@ -1,0 +1,15 @@
+{
+  "comune": "C933",
+  "year": 2026,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [
+    {
+      "year": 2026,
+      "comune": "C933",
+      "territory": "entire",
+      "source": "https://www.comune.como.it/servizi/IMU-imposta-municipale-propria/ · L. 160/2019, art. 1, comma 758, lett. d) · Circolare 9/1993"
+    }
+  ],
+  "month_rules": [],
+  "rates": []
+}

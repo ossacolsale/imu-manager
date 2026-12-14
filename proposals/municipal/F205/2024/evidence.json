@@ -1,0 +1,185 @@
+{
+  "comune": "F205",
+  "year": 2024,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [],
+  "month_rules": [],
+  "rates": [
+    {
+      "year": 2024,
+      "comune": "F205",
+      "per_100000": 1140,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "scenario": "ordinary",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "per_100000": 0,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801e2cae&nome=159384_DIMUNIC-09mi22f205d.pdf#page=6 · https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "scenario": "ordinary",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "requires": [
+        "uninhabitable"
+      ],
+      "when": [
+        "former_main_home",
+        "force_majeure"
+      ],
+      "categories": [
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/11",
+        "C/2",
+        "C/6",
+        "C/7"
+      ]
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "scenario": "main_home",
+      "per_100000": 680,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "scenario": "productive_d",
+      "per_100000": 1140,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "scenario": "building_land",
+      "per_100000": 1140,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "scenario": "rural",
+      "per_100000": 100,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39 · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 1040,
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39 · https://servizicrm.comune.milano.it/centro-supporto/KA-01874/IMU-calcolo-abitazione-locata-con-canone-concordato",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "scenario": "agreed_rent",
+      "per_100000": 730,
+      "when": [
+        "agreed_art2",
+        "tenant_main"
+      ],
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "per_100000": 1040,
+      "source": "https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "scenario": "free_rent",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9"
+      ]
+    }
+  ]
+}

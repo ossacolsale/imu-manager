@@ -1,0 +1,288 @@
+{
+  "schema_version": 2,
+  "id": "it.imu.2025-2026.4",
+  "years": [
+    2025,
+    2026
+  ],
+  "rounding_source": "https://www.normattiva.it/eli/stato/LEGGE/2006/12/27/296/CONSOLIDATED · comma 166",
+  "installments_source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 762 e 767",
+  "bases": [
+    {
+      "id": "it.745.a",
+      "method": "rendita",
+      "categories": [
+        "A/1",
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/8",
+        "A/9",
+        "A/11",
+        "C/2",
+        "C/6",
+        "C/7"
+      ],
+      "multiplier": 160,
+      "uplift_percent": 5,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 745, lett. a"
+    },
+    {
+      "id": "it.745.b",
+      "method": "rendita",
+      "categories": [
+        "B/1",
+        "B/2",
+        "B/3",
+        "B/4",
+        "B/5",
+        "B/6",
+        "B/7",
+        "B/8",
+        "C/3",
+        "C/4",
+        "C/5"
+      ],
+      "multiplier": 140,
+      "uplift_percent": 5,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 745, lett. b"
+    },
+    {
+      "id": "it.745.c-d",
+      "method": "rendita",
+      "categories": [
+        "D/5",
+        "A/10"
+      ],
+      "multiplier": 80,
+      "uplift_percent": 5,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 745, lett. c e d"
+    },
+    {
+      "id": "it.745.e",
+      "method": "rendita",
+      "categories": [
+        "D/1",
+        "D/2",
+        "D/3",
+        "D/4",
+        "D/6",
+        "D/7",
+        "D/8",
+        "D/9",
+        "D/10"
+      ],
+      "multiplier": 65,
+      "uplift_percent": 5,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 745, lett. e"
+    },
+    {
+      "id": "it.745.f",
+      "method": "rendita",
+      "categories": [
+        "C/1"
+      ],
+      "multiplier": 55,
+      "uplift_percent": 5,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 745, lett. f"
+    },
+    {
+      "id": "it.759.e",
+      "method": "rendita",
+      "categories": [
+        "E/1",
+        "E/2",
+        "E/3",
+        "E/4",
+        "E/5",
+        "E/6",
+        "E/7",
+        "E/8",
+        "E/9"
+      ],
+      "multiplier": 1,
+      "uplift_percent": 0,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 759, lett. b"
+    },
+    {
+      "id": "it.746.terreni",
+      "method": "reddito_dominicale",
+      "categories": [],
+      "multiplier": 135,
+      "uplift_percent": 25,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 746"
+    },
+    {
+      "id": "it.746.aree",
+      "method": "valore_venale",
+      "categories": [],
+      "multiplier": 1,
+      "uplift_percent": 0,
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 746"
+    }
+  ],
+  "benefits": [
+    {
+      "id": "it.740.principale",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "exempt"
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · commi 740 e 741, lett. b · https://www.cortecostituzionale.it/scheda-pronuncia/2022/209",
+      "usage": "main_home",
+      "categories": [
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/11"
+      ]
+    },
+    {
+      "id": "it.759.categorie-e",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "exempt"
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 759, lett. b",
+      "categories": [
+        "E/1",
+        "E/2",
+        "E/3",
+        "E/4",
+        "E/5",
+        "E/6",
+        "E/7",
+        "E/8",
+        "E/9"
+      ]
+    },
+    {
+      "id": "it.758.terreno-esente",
+      "kind": "terreno",
+      "effect": {
+        "op": "exempt"
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 758",
+      "requires": "agricultural_exemption"
+    },
+    {
+      "id": "it.759.occupazione-abusiva",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "exempt"
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 759, lett. g-bis",
+      "requires": "occupied_unlawfully"
+    },
+    {
+      "id": "it.747.storico",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "base_percent",
+        "percent": 50
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 747, lett. a",
+      "requires": "historic"
+    },
+    {
+      "id": "it.747.inagibile",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "base_percent",
+        "percent": 50
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 747, lett. b · Cass., ord. 6266/2023 per la cumulabilità con il vincolo storico",
+      "usage": "available",
+      "requires": "uninhabitable"
+    },
+    {
+      "id": "it.747.comodato",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "base_percent",
+        "percent": 50
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 747, lett. c",
+      "usage": "loan",
+      "requires": "qualified_loan"
+    },
+    {
+      "id": "it.760.concordato",
+      "kind": "fabbricato",
+      "effect": {
+        "op": "tax_percent",
+        "percent": 75
+      },
+      "source": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:2019-12-27;160 · comma 760",
+      "usage": "agreed_rent"
+    },
+    {
+      "id": "it.178.48-pensione-estera",
+      "kind": "fabbricato",
+      "usage": "available",
+      "requires": "pension_abroad",
+      "effect": {
+        "op": "tax_percent",
+        "percent": 50
+      },
+      "source": "https://www.normattiva.it/eli/id/2020/12/30/20G00202/ORIGINAL · art. 1 comma 48 · https://www.comune.arenzano.ge.it/novita/notizie/novita_328.html"
+    }
+  ],
+  "ravvedimento": {
+    "sanction_percent": 25,
+    "half_through_days": 90,
+    "daily_divisor": 15,
+    "short_through_days": 30,
+    "short_divisor": 10,
+    "medium_divisor": 9,
+    "declaration_divisor": 8,
+    "later_divisor": 7,
+    "relaxed_from": "2026-08-12",
+    "source": "D.Lgs. 471/1997 art. 13; D.Lgs. 472/1997 art. 13; D.Lgs. 147/2026 art. 12; https://www.gazzettaufficiale.it/eli/id/2026/09/04/26A04701/sg · https://def.finanze.it/DocTribFrontend/getPrassiDetail.do?id=%7B79E7646D-FA33-4049-818C-869F4237A96F%7D",
+    "years": [
+      {
+        "year": 2025,
+        "advance_due": "2025-06-16",
+        "balance_due": "2025-12-16",
+        "declaration_due": "2026-06-30",
+        "interest_per_10000": 200,
+        "interest_source": "https://www.gazzettaufficiale.it/eli/id/2024/12/16/24A06721/sg"
+      },
+      {
+        "year": 2026,
+        "advance_due": "2026-06-16",
+        "balance_due": "2026-12-16",
+        "declaration_due": "2027-06-30",
+        "interest_per_10000": 160,
+        "interest_source": "https://www.gazzettaufficiale.it/eli/id/2025/12/13/25A06705/sg"
+      }
+    ],
+    "sanction_through": "2026-12-31"
+  },
+  "calendar": [
+    {
+      "year": 2025,
+      "advance_nominal": "2025-06-16",
+      "advance_due": "2025-06-16",
+      "balance_nominal": "2025-12-16",
+      "balance_due": "2025-12-16",
+      "holidays": [],
+      "source": "Legge 160/2019, art. 1 comma 762; D.L. 70/2011 art. 7 comma 1 lett. h; https://www.comune.roma.it/web/it/scheda-servizi.page?contentId=INF737103&pagina=3"
+    },
+    {
+      "year": 2026,
+      "advance_nominal": "2026-06-16",
+      "advance_due": "2026-06-16",
+      "balance_nominal": "2026-12-16",
+      "balance_due": "2026-12-16",
+      "holidays": [],
+      "source": "Legge 160/2019, art. 1 comma 762; D.L. 70/2011 art. 7 comma 1 lett. h; https://www.comune.roma.it/web/it/scheda-servizi.page?contentId=INF737103&pagina=3"
+    }
+  ]
+}

@@ -1,0 +1,186 @@
+{
+  "comune": "H501",
+  "year": 2025,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [],
+  "month_rules": [],
+  "rates": [
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "ordinary",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "main_home",
+      "per_100000": 600,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "building_land",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "free_rent",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "agreed_rent",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "loan",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "productive_d",
+      "per_100000": 860,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11",
+      "category": "D/3"
+    }
+  ],
+  "reviewed": {
+    "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf",
+    "checked_on": "2026-12-14",
+    "sha256": "834af6f416d430d8dde54df5ac03cb9c3b33f6b7c4d91c887957b7d729a843df",
+    "restrictions": [
+      {
+        "scenario": "ordinary",
+        "reason": "Assimilazione comunale per anziani o disabili",
+        "condition": "retired_care",
+        "assimilates_home": true,
+        "categories": [
+          "A/1",
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7",
+          "A/8",
+          "A/9",
+          "A/11"
+        ]
+      },
+      {
+        "scenario": "*",
+        "reason": "Aliquote per ONLUS o altri enti del terzo settore",
+        "condition": "entity_owner"
+      },
+      {
+        "scenario": "ordinary",
+        "reason": "Aliquota per alloggi assegnati dagli enti di edilizia residenziale pubblica",
+        "condition": "public_housing",
+        "categories": [
+          "A/1",
+          "A/2",
+          "A/3",
+          "A/4",
+          "A/5",
+          "A/6",
+          "A/7",
+          "A/8",
+          "A/9",
+          "A/11"
+        ]
+      },
+      {
+        "scenario": "productive_d",
+        "reason": "Regola per parcheggi e autorimesse utilizzati direttamente",
+        "categories": [
+          "D/8"
+        ]
+      },
+      {
+        "scenario": "ordinary",
+        "reason": "Regole per esercizi commerciali, edicole e botteghe storiche",
+        "categories": [
+          "C/1",
+          "C/3"
+        ]
+      },
+      {
+        "scenario": "loan",
+        "reason": "Esenzione comunale per comodati a enti territoriali"
+      }
+    ]
+  }
+}

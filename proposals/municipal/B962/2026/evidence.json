@@ -1,0 +1,15 @@
+{
+  "comune": "B962",
+  "year": 2026,
+  "status": "proposta per verifica indipendente",
+  "farmland_zones": [
+    {
+      "year": 2026,
+      "comune": "B962",
+      "territory": "partial",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308074fe35&nome=190605_CIMUNIC-16fi25b962d.pdf#page=20"
+    }
+  ],
+  "month_rules": [],
+  "rates": []
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "comune": "B157",
+    "violation_from": "2024-09-01",
+    "violation_through": "2026-12-31",
+    "criterion": "review",
+    "source": "https://comune.brescia.it/it/servizi/imu"
+  },
+  {
+    "comune": "A759",
+    "violation_from": "2025-01-01",
+    "violation_through": "2026-12-31",
+    "criterion": "anniversary",
+    "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080756c90&nome=190846_CIMUNIC-09mb25a759d.pdf#page=15"
+  }
+]
