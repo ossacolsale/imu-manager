@@ -45,6 +45,24 @@
           {
             "scenario": "loan",
             "reason": "Esenzione comunale per immobili concessi in comodato a enti"
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "condition": "retired_care",
+            "assimilates_home": true,
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
           }
         ]
       },
@@ -67,7 +85,9 @@
               "A/8",
               "A/9",
               "A/11"
-            ]
+            ],
+            "condition": "retired_care",
+            "assimilates_home": true
           },
           {
             "scenario": "productive_d",
@@ -86,7 +106,8 @@
               "A/5",
               "A/6",
               "A/7"
-            ]
+            ],
+            "condition": "reception_provider"
           },
           {
             "scenario": "free_rent",
@@ -98,7 +119,8 @@
               "A/5",
               "A/6",
               "A/7"
-            ]
+            ],
+            "condition": "reception_provider"
           },
           {
             "scenario": "agreed_rent",
@@ -110,11 +132,133 @@
               "A/5",
               "A/6",
               "A/7"
-            ]
+            ],
+            "condition": "reception_provider"
           },
           {
             "scenario": "loan",
             "reason": "Esenzione comunale per immobili concessi in comodato a organizzazioni di volontariato"
+          }
+        ]
+      },
+      "A028": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf",
+        "checked_on": "2026-12-14",
+        "sha256": "1a7705f4716b5605eb0ffbadd26aaec00283f6f9d1448dd0ac56a08e721353de",
+        "restrictions": [
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "condition": "retired_care",
+            "assimilates_home": true,
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per comodati istituzionali"
+          },
+          {
+            "scenario": "*",
+            "reason": "Esenzione riservata a ONLUS o enti del terzo settore",
+            "condition": "entity_owner"
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Riduzione per attività in zona preclusa dal traffico per lavori pubblici prolungati",
+            "condition": "commercial_works_zone",
+            "categories": [
+              "A/10",
+              "C/1",
+              "C/3"
+            ]
+          },
+          {
+            "scenario": "productive_d",
+            "reason": "Riduzione per attività in zona preclusa dal traffico per lavori pubblici prolungati",
+            "condition": "commercial_works_zone"
+          }
+        ]
+      },
+      "G273": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf",
+        "checked_on": "2026-12-14",
+        "sha256": "775592cae369fa72de28dc0025079b4743bcab7a6ac16c777074b900ba044811",
+        "restrictions": []
+      },
+      "H501": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf",
+        "checked_on": "2026-12-14",
+        "sha256": "834af6f416d430d8dde54df5ac03cb9c3b33f6b7c4d91c887957b7d729a843df",
+        "restrictions": [
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "condition": "retired_care",
+            "assimilates_home": true,
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "*",
+            "reason": "Aliquote per ONLUS o altri enti del terzo settore",
+            "condition": "entity_owner"
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Aliquota per alloggi assegnati dagli enti di edilizia residenziale pubblica",
+            "condition": "public_housing",
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "productive_d",
+            "reason": "Regola per parcheggi e autorimesse utilizzati direttamente",
+            "categories": [
+              "D/8"
+            ]
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Regole per esercizi commerciali, edicole e botteghe storiche",
+            "categories": [
+              "C/1",
+              "C/3"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per comodati a enti territoriali"
           }
         ]
       }
@@ -183,6 +327,24 @@
           {
             "scenario": "loan",
             "reason": "Esenzione comunale per immobili concessi in comodato a enti"
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "condition": "retired_care",
+            "assimilates_home": true,
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
           }
         ]
       },
@@ -205,7 +367,9 @@
               "A/8",
               "A/9",
               "A/11"
-            ]
+            ],
+            "condition": "retired_care",
+            "assimilates_home": true
           },
           {
             "scenario": "productive_d",
@@ -224,7 +388,8 @@
               "A/5",
               "A/6",
               "A/7"
-            ]
+            ],
+            "condition": "reception_provider"
           },
           {
             "scenario": "free_rent",
@@ -236,7 +401,8 @@
               "A/5",
               "A/6",
               "A/7"
-            ]
+            ],
+            "condition": "reception_provider"
           },
           {
             "scenario": "agreed_rent",
@@ -248,11 +414,135 @@
               "A/5",
               "A/6",
               "A/7"
-            ]
+            ],
+            "condition": "reception_provider"
           },
           {
             "scenario": "loan",
             "reason": "Esenzione comunale per immobili concessi in comodato a organizzazioni di volontariato"
+          }
+        ]
+      },
+      "A028": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf",
+        "checked_on": "2026-12-14",
+        "sha256": "525c1ff73598c842c72bc76f55179ce3b2097cf5848e0d9ace27b9a6bf3d75b5",
+        "restrictions": [
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "condition": "retired_care",
+            "assimilates_home": true,
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per comodati istituzionali"
+          },
+          {
+            "scenario": "*",
+            "reason": "Esenzione riservata a ONLUS o enti del terzo settore",
+            "condition": "entity_owner"
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Riduzione per attività in zona preclusa dal traffico per lavori pubblici prolungati",
+            "condition": "commercial_works_zone",
+            "categories": [
+              "A/10",
+              "C/1",
+              "C/3"
+            ]
+          },
+          {
+            "scenario": "productive_d",
+            "reason": "Riduzione per attività in zona preclusa dal traffico per lavori pubblici prolungati",
+            "condition": "commercial_works_zone"
+          }
+        ]
+      },
+      "G273": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf",
+        "checked_on": "2026-12-14",
+        "sha256": "775592cae369fa72de28dc0025079b4743bcab7a6ac16c777074b900ba044811",
+        "carry_from": 2025,
+        "restrictions": []
+      },
+      "H501": {
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf",
+        "checked_on": "2026-12-14",
+        "sha256": "834af6f416d430d8dde54df5ac03cb9c3b33f6b7c4d91c887957b7d729a843df",
+        "carry_from": 2025,
+        "restrictions": [
+          {
+            "scenario": "ordinary",
+            "reason": "Assimilazione comunale per anziani o disabili",
+            "condition": "retired_care",
+            "assimilates_home": true,
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "*",
+            "reason": "Aliquote per ONLUS o altri enti del terzo settore",
+            "condition": "entity_owner"
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Aliquota per alloggi assegnati dagli enti di edilizia residenziale pubblica",
+            "condition": "public_housing",
+            "categories": [
+              "A/1",
+              "A/2",
+              "A/3",
+              "A/4",
+              "A/5",
+              "A/6",
+              "A/7",
+              "A/8",
+              "A/9",
+              "A/11"
+            ]
+          },
+          {
+            "scenario": "productive_d",
+            "reason": "Regola per parcheggi e autorimesse utilizzati direttamente",
+            "categories": [
+              "D/8"
+            ]
+          },
+          {
+            "scenario": "ordinary",
+            "reason": "Regole per esercizi commerciali, edicole e botteghe storiche",
+            "categories": [
+              "C/1",
+              "C/3"
+            ]
+          },
+          {
+            "scenario": "loan",
+            "reason": "Esenzione comunale per comodati a enti territoriali"
           }
         ]
       }

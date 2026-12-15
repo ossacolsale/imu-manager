@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "id": "it.imu.2025-2026.4",
+  "schema_version": 3,
+  "id": "it.imu.2025-2026.5",
   "years": [
     2025,
     2026
@@ -17,6 +17,37 @@
         "inclusive": true,
         "defer_advance": false
       }
+    },
+    {
+      "year": 2024,
+      "comune": "F205",
+      "per_100000": 0,
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801e2cae&nome=159384_DIMUNIC-09mi22f205d.pdf#page=6 · https://www.comune.milano.it/documents/20118/1368143/Relazione%2Bsulla%2Bgestione%2B2024.pdf/cee896d5-69fc-c8a1-54fe-85dd504e195c?download=true&t=1758099273718&version=1.0#page=39",
+      "scenario": "ordinary",
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true,
+        "defer_advance": false
+      },
+      "requires": [
+        "uninhabitable"
+      ],
+      "when": [
+        "former_main_home",
+        "force_majeure"
+      ],
+      "categories": [
+        "A/2",
+        "A/3",
+        "A/4",
+        "A/5",
+        "A/6",
+        "A/7",
+        "A/11",
+        "C/2",
+        "C/6",
+        "C/7"
+      ]
     },
     {
       "year": 2024,
@@ -736,6 +767,648 @@
       "when": [
         "student_contract"
       ]
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "ordinary",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "main_home",
+      "per_100000": 400,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "building_land",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2025,
+      "comune": "A028",
+      "scenario": "productive_d",
+      "per_100000": 760,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308078b88a&nome=6417_DIMUNIC-15ct25a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10",
+      "category": "D/3"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "ordinary",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "main_home",
+      "per_100000": 400,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "building_land",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10"
+    },
+    {
+      "year": 2026,
+      "comune": "A028",
+      "scenario": "productive_d",
+      "per_100000": 760,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080b1d276&nome=15754_DIMUNIC-15ct26a028d.pdf · Soglia https://municipium-images-production.s3-eu-west-1.amazonaws.com/s3/23/allegati/doc-pubblici/80716_15_07_2020_regolamento_comunale_per_l-applicazione_dell-imposta_municipale.pdf#page=10",
+      "category": "D/3"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "ordinary",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "main_home",
+      "per_100000": 600,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "building_land",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2025,
+      "comune": "G273",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "ordinary",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "main_home",
+      "per_100000": 600,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "building_land",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "free_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "agreed_rent",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2026,
+      "comune": "G273",
+      "scenario": "loan",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308077c7ef&nome=48_DIMUNIC-15pa25g273d.pdf · Soglia https://docs.comune.palermo.it/tributo-locale-dettaglio.php?cat=155 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=G273"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "ordinary",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "main_home",
+      "per_100000": 600,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "building_land",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "free_rent",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "agreed_rent",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "loan",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11"
+    },
+    {
+      "year": 2025,
+      "comune": "H501",
+      "scenario": "productive_d",
+      "per_100000": 860,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11",
+      "category": "D/3"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "ordinary",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "main_home",
+      "per_100000": 600,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "productive_d",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "rural",
+      "per_100000": 100,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "farmland",
+      "per_100000": 1060,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "building_land",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "free_rent",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "agreed_rent",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "loan",
+      "per_100000": 1140,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501"
+    },
+    {
+      "year": 2026,
+      "comune": "H501",
+      "scenario": "productive_d",
+      "per_100000": 860,
+      "minimum": {
+        "cents": 1200,
+        "inclusive": true
+      },
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230807636ca&nome=384_DIMUNIC-07rm25h501d.pdf · Soglia https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801317f7&nome=80508_CIMUNIC-07rm20h501d.pdf#page=11 · Indice dopo il 28 ottobre https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/risultato.htm?anno=2026&cc=H501",
+      "category": "D/3"
     }
   ],
   "rounding_source": "https://www.normattiva.it/eli/stato/LEGGE/2006/12/27/296/CONSOLIDATED · comma 166",
@@ -1004,6 +1677,13 @@
         "violation_through": "2026-12-31",
         "criterion": "review",
         "source": "https://comune.brescia.it/it/servizi/imu"
+      },
+      {
+        "comune": "A759",
+        "violation_from": "2025-01-01",
+        "violation_through": "2026-12-31",
+        "criterion": "anniversary",
+        "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f23080756c90&nome=190846_CIMUNIC-09mb25a759d.pdf#page=15"
       }
     ]
   },
@@ -1051,6 +1731,32 @@
       "comune": "C933",
       "territory": "entire",
       "source": "https://www.comune.como.it/servizi/IMU-imposta-municipale-propria/ · L. 160/2019, art. 1, comma 758, lett. d) · Circolare 9/1993"
+    },
+    {
+      "year": 2025,
+      "comune": "B962",
+      "territory": "partial",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308074fe35&nome=190605_CIMUNIC-16fi25b962d.pdf#page=20"
+    },
+    {
+      "year": 2026,
+      "comune": "B962",
+      "territory": "partial",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f2308074fe35&nome=190605_CIMUNIC-16fi25b962d.pdf#page=20"
+    }
+  ],
+  "month_rules": [
+    {
+      "year": 2025,
+      "comune": "L279",
+      "tie": "later",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801307f3&nome=78485_CIMUNIC-10fm20l279d.pdf#page=11"
+    },
+    {
+      "year": 2026,
+      "comune": "L279",
+      "tie": "later",
+      "source": "https://www1.finanze.gov.it/finanze2/dipartimentopolitichefiscali/fiscalitalocale/nuova_imu/download_lib.php?key=0900f230801307f3&nome=78485_CIMUNIC-10fm20l279d.pdf#page=11"
     }
   ]
 }
