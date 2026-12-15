@@ -1,6 +1,6 @@
 # Lavorare su IMU Manager
 
-La [specifica](docs/SPECIFICATION.md) definisce l'architettura e i requisiti. Il [README](README.md) descrive avvio e verifiche riproducibili. La [copertura](docs/COVERAGE.md) documenta i casi fiscali e i limiti correnti. Aggiorna la [guida alle funzionalità](docs/FEATURES.md) quando cambia un flusso utente.
+La [specifica](docs/SPECIFICATION.md) definisce l’architettura e i requisiti. La [guida alle funzionalità](docs/FEATURES.md) descrive i flussi disponibili e la [copertura](docs/COVERAGE.md) documenta i casi fiscali e i limiti correnti. I README [italiano](README.md) e [inglese](README.en.md) presentano il progetto e rimandano alle fonti di dettaglio.
 
 - Ispeziona stato Git, modifiche locali e chiamanti prima di intervenire. Parti da ricerche mirate ed estendi l'indagine quando serve. Preserva le modifiche altrui e riusa i contratti esistenti.
 - Completa una funzionalità verticale alla volta. Scegli la soluzione completa più semplice. Introduci dipendenze, astrazioni e automazione per esigenze attuali. Conserva compatibilità, invarianti e riproducibilità.
@@ -15,7 +15,7 @@ La [specifica](docs/SPECIFICATION.md) definisce l'architettura e i requisiti. Il
 - Conserva la storia delle variazioni patrimoniali e separa data dell’evento e decorrenza fiscale. Verifica gli aggiornamenti di tutte le quote e di tutti gli immobili nella stessa transazione.
 - Revisiona i contributi comunali nel ramo `fiscal-rules`. La validazione automatica controlla l’uso in simulazione. Pubblica e firma le regole ufficiali con un passaggio separato.
 - Trasforma i casi reali forniti dall’utente in test di regressione con dati sintetici. Le regole di produzione devono derivare da fonti e criteri generali verificabili.
-- Mantieni ogni decisione in una sede autorevole. Aggiorna i documenti pertinenti quando cambiano contratti, avvio o copertura. Rivedi il diff prima di concludere.
+- Mantieni ogni informazione di dettaglio nella sede autorevole. Per ogni modifica funzionale o fiscale significativa aggiorna nello stesso intervento la guida alle funzionalità, la copertura con fonti e limiti o la specifica tecnica, secondo pertinenza. Quando cambiano le informazioni pubbliche di orientamento, allinea entrambi i README e i riferimenti editoriali pertinenti, comprese le note di release. Collega i dettagli alla fonte autorevole e rivedi il diff prima di concludere.
 - Al termine di ogni ciclo di sviluppo puoi fare autonomamente commit e push sul repository, dopo le verifiche pertinenti. Richiedono autorizzazione operazioni distruttive, accessi o modifiche a dati reali, pubblicazioni di release, deploy e costi significativi.
 - Comunica in italiano, con esiti verificati, limiti residui e azioni richieste.
 

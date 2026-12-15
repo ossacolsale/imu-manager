@@ -1,29 +1,46 @@
 # Funzionalità di IMU Manager
 
-IMU Manager conserva sul dispositivo persone, immobili, quote, versamenti, documenti e backup. Rust esegue la liquidazione con aritmetica esatta. Flutter guida l’inserimento e SQLite conserva periodi e documenti. Le richieste ai servizi ministeriali usano codice catastale e anno.
+La guida descrive le funzionalità della v0.6.0 per Windows e Linux. Le annualità supportate sono il 2025 e il 2026. Per le fattispecie fiscali, le fonti e i limiti di applicazione consulta la [copertura IMU](COVERAGE.md).
 
-## Archivio e variazioni
+## Archivio patrimoniale
 
-- **Persone** gestisce contribuenti, gruppi e conti con cointestatari. L’identità è verificata al momento di generare documenti pagabili.
-- **Immobili** mostra fabbricati, terreni e aree edificabili con titoli, quote, utilizzo e storia catastale. L’archiviazione organizzativa conserva i periodi fiscalmente rilevanti.
-- **Registra una variazione** raccoglie più immobili e titolari in un’operazione. Le compravendite, donazioni e successioni con quote già definite permettono di indicare più passaggi e la controparte esterna. Il riepilogo mostra quote residue e acquisite e viene salvato in una transazione.
-- Il cambio di abitazione principale acquisisce le date individuali di residenza e dimora. Il programma propone le vecchie posizioni e chiede la nuova destinazione. Controlla il diritto del titolare e una pertinenza per C/2, C/6 e C/7, comprese quelle accatastate insieme alla casa.
-- Per locazioni e comodati si distingue un nuovo contratto o un nuovo conduttore dalla variazione che mantiene in essere il contratto. Le conferme legate al rapporto precedente vanno reinserite per il nuovo periodo. I dati indipendenti dall’evento e lo storico sono conservati. Nei periodi di locazione registrati con la bozza precedente all’audit, servono nuove conferme se il programma non può attribuirle al contratto corretto. Diritti reali, condizioni fiscali e visure propongono i dati pertinenti al periodo. Per l’ultimazione dei lavori si può indicare il primo utilizzo precedente. Per l’estinzione dell’usufrutto servono due titoli complementari già collegati sulla stessa quota.
-- Le date dell’evento e della decorrenza possono differire. Il motore tratta il giorno di acquisto secondo il comma 761. Usa il criterio locale verificato o la scelta documentata dall’utente per attribuire il mese a una delle due situazioni con possesso e quota invariati. [Normativa e limiti](COVERAGE.md)
+- **Persone** raggruppa i contribuenti, anche per nucleo familiare, e mostra le loro quote e i periodi di possesso. Registra conti e cointestatari. L’identità del contribuente è verificata al momento di generare documenti pagabili.
+- **Immobili** raccoglie fabbricati, terreni e aree edificabili in più Comuni. Ogni bene conserva titoli, quote, cointestazioni, utilizzi e dati catastali storici. Si possono collegare diritti complementari, come nuda proprietà e usufrutto, e archiviare un bene mantenendo i periodi rilevanti.
 
-Le trasformazioni tra terreno, area edificabile e fabbricato e le fusioni o frazionamenti catastali richiedono un modello di successione tra unità. Restano fuori copertura. L’inserimento di unità indipendenti in loro sostituzione può duplicare l’imponibile.
+## Variazioni patrimoniali
 
-## Calcolo, versamenti e documenti
+- **Registra una variazione** gestisce più quote, immobili e titolari nella stessa operazione. Per compravendite, donazioni e successioni con quote definite puoi indicare anche una controparte esterna. Il riepilogo mostra quote residue e acquisite prima del salvataggio.
+- **Abitazione principale e pertinenze.** Il cambio usa le date individuali di residenza e dimora. Il programma propone le vecchie posizioni e chiede la nuova destinazione. Controlla il diritto del titolare e il limite delle pertinenze, comprese quelle accatastate insieme alla casa.
+- **Locazioni, comodati e dati catastali.** Un nuovo contratto o conduttore richiede nuove conferme sui requisiti pertinenti. Una modifica dello stesso contratto conserva le conferme ancora valide. Puoi registrare cambi di diritto reale, condizioni fiscali e nuove visure. Il consolidamento guidato per estinzione dell’usufrutto richiede due titoli complementari già collegati sulla stessa quota.
+- **Decorrenze e storico.** L’app conserva la data dell’evento e la decorrenza fiscale. Per una variazione inframensile con possesso e quota invariati usa un criterio locale verificato o la scelta documentata dall’utente nei casi rappresentabili. [Fonti e casi fuori copertura](COVERAGE.md)
 
-- Il calcolo distingue acconto, saldo e imposta annua. Acconto e saldo riportano fonti e annualità delle aliquote. Il dettaglio include quote, mesi, condizioni, riduzioni, detrazioni, soglie e arrotondamenti.
-- Si possono registrare versamenti e quietanze e riconciliare il saldo con l’acconto regolare, effettivo o irregolare. Lo storico conserva i calcoli e gli F24 già emessi.
-- Il PDF ufficiale, F24A0, F24Q, copia dei righi ed esportazione cumulativa richiedono un calcolo fiscalmente attuale. Le simulazioni hanno etichetta distinta e possono produrre un riepilogo o un’anteprima.
-- Il ravvedimento pagabile parte dalla rata di una liquidazione attuale. Il sistema ricontrolla capitale e regole, poi applica i versamenti e calcola sanzione e interessi. Inserendo un importo direttamente si ottiene una simulazione. La finestra in cui i criteri sanzionatori divergono mostra i due importi e consente di documentare la disciplina applicabile alla rata. Una quietanza tardiva che può modificare il saldo richiede la distinzione tra capitale, sanzioni e interessi prima di emettere la delega. Per una data trascorsa rimangono disponibili il prospetto e la registrazione di un versamento già effettuato. PDF, F24A0, F24Q, copia ed esportazioni cumulative controllano la data di nuovo all’emissione.
+## Calcolo IMU e regole comunali
 
-## Dati comunali e aggiornamenti
+**Calcolo** distingue acconto, saldo e imposta annua per contribuente e Comune. Il dettaglio mostra quote, mesi, basi imponibili, aliquote e annualità delle fonti, riduzioni, detrazioni, soglie e arrotondamenti. Il riepilogo si può esportare in PDF, anche con formule e riferimenti.
 
-Quando una fattispecie richiede dati aggiuntivi, il calcolo mostra il dato mancante e la fonte disponibile. Si possono integrare aliquota, soglia e disciplina dell’acconto con il riferimento all’atto e registrare fatti documentali sul periodo dell’immobile. Le condizioni locali fuori schema restano sospese.
+L’app acquisisce prospetti e regolamenti disponibili nell’archivio del Ministero dell’Economia e delle Finanze (MEF). Le richieste contengono solo codice catastale e anno. Per il saldo verifica la pubblicazione applicabile e conserva i documenti consultati. Se mancano dati, chiede soltanto quelli pertinenti, come aliquota, soglia o condizione di un’agevolazione, con il riferimento all’atto. Le condizioni non verificabili sospendono l’emissione pagabile. [Fonti ministeriali e perimetro fiscale](COVERAGE.md#fonti-e-aggiornamento)
 
-Dalla stessa schermata si può copiare una segnalazione, aprire un’email o una issue precompilata e copiare il prompt per un assistente AI. Il prompt usa dati pubblici. Un contributo JSON può essere importato da testo o file, verificato con casi sintetici, esportato e utilizzato in simulazione. La pubblicazione delle regole ufficiali richiede revisione e firma separata. [Contribuzione](../CONTRIBUTING.md)
+## Versamenti e ravvedimento operoso
 
-Gli aggiornamenti verificano firma, digest, versione, calendario e politiche MEF. Se una versione locale è danneggiata o in conflitto, è possibile consultare l’archivio e simulare con la versione integra più recente. Il ripristino ufficiale riabilita le emissioni. La versione dell’app compare accanto al logo. Le versioni delle regole e le annualità si consultano nelle opzioni. [Pacchetti fiscali](FISCAL-PACKAGES.md)
+Registra i versamenti e le quietanze. Il saldo distingue l’acconto assunto regolare, registrato o irregolare e riconcilia gli importi. Lo storico conserva le ipotesi e i documenti già emessi.
+
+Il ravvedimento pagabile parte dalla rata di una liquidazione attuale. L’app verifica il capitale residuo e applica sanzioni e interessi secondo le regole disponibili. Se il criterio sanzionatorio deve essere verificato, puoi confrontare gli importi e documentare la disciplina applicabile. Una quietanza tardiva che può modificare il saldo richiede di distinguere capitale, sanzioni e interessi. Per una data trascorsa rimangono disponibili il prospetto e la registrazione di un versamento effettuato. La data viene ricontrollata prima di una nuova emissione. [Condizioni e limiti del ravvedimento](COVERAGE.md#f24-e-blocchi)
+
+## Modelli F24
+
+- **PDF e righi.** Genera il modello F24 semplificato, copia i righi o consulta un’anteprima. Una nuova delega pagabile richiede un calcolo fiscalmente attuale. La simulazione è identificata nell’app.
+- **F24A0.** Esporta il file per il servizio File Internet di Desktop Telematico. L’eventuale IBAN italiano va confermato per il contribuente. Dopo aver confermato la data prevista, controlla il tracciato e predisponi il file in File Internet. Trasmetti il file predisposto dal portale dell’Agenzia delle Entrate e verifica ricevuta e addebito. Nello ZIP ogni file è una fornitura per il singolo contribuente.
+- **F24Q.** Attiva nelle opzioni la pagina QR sperimentale allegata al PDF. La pagina contiene i dati fiscali della delega ed è leggibile da chiunque vi abbia accesso. [Attribuzioni e riferimenti F24](F24-ATTRIBUTION.md)
+- **Esporta F24 per gruppo.** Seleziona contribuenti, anno e rata o data di versamento. Puoi esportare acconti, saldi e ravvedimenti confermati con i requisiti verificati. I formati comprendono PDF individuali in cartella o ZIP, un PDF multipagina e file F24A0 individuali in uno ZIP.
+
+## Archivio locale, backup e ripristino
+
+Anagrafiche, immobili, quietanze e documenti restano sul dispositivo. In **Opzioni → Archivio dati** puoi cambiare cartella o copia di lavoro, creare un backup e ripristinarlo. Il backup include dati patrimoniali, storico, documenti, cache MEF e pacchetti fiscali. Il ripristino accetta anche formati precedenti. Se un pacchetto fiscale è corrotto o in conflitto, il ripristino mantiene la sospensione delle emissioni finché non viene recuperata una versione valida.
+
+## Aggiornamenti fiscali firmati
+
+La v0.6.0 include il pacchetto v3. In **Opzioni → Aggiorna regole fiscali** puoi consultare la versione attiva, controllare il canale ufficiale, disattivare gli aggiornamenti automatici o importare un pacchetto firmato offline. L’app verifica firma, digest, versione, calendario e politiche MEF prima dell’attivazione. Se manca un’annualità verificata, restano consultabili gli anni supportati. [Pubblicazione e recupero dei pacchetti](FISCAL-PACKAGES.md)
+
+## Lacune comunali e contribuzione assistita
+
+Quando il calcolo richiede un dato comunale, puoi integrare una fonte, aprire una segnalazione su GitHub o via email, oppure copiare un prompt per un assistente AI con i soli dati pubblici della fattispecie. Un contributo JSON può essere importato da testo o file, verificato con casi sintetici, esportato e utilizzato in simulazione. La pubblicazione sul canale ufficiale richiede revisione e firma separate. [Ramo fiscal-rules](https://github.com/ossacolsale/imu-manager/tree/fiscal-rules) · [Istruzioni e contatti](../CONTRIBUTING.md) · [Specifica delle regole comunali](MUNICIPAL-SCHEMA.md)
