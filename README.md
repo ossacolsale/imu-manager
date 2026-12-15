@@ -40,6 +40,8 @@ L’app consulta il MEF per codice catastale e anno. Per il saldo verifica che l
 
 ### Regole fiscali aggiornabili
 
+IMU Manager v0.6.0 incorpora il pacchetto v3 per il 2025 e il 2026. La stessa versione è disponibile firmata sul [canale fiscale ufficiale](https://raw.githubusercontent.com/ossacolsale/imu-manager/refs/heads/fiscal-rules/latest.json).
+
 All’avvio l’app controlla il canale ufficiale in background, al massimo una volta ogni 24 ore. Al cambio d’anno effettua un controllo aggiuntivo se l’annualità appena iniziata è ancora da coprire. L’app segnala l’attivazione di una nuova versione.
 
 In **Opzioni → Aggiorna regole fiscali** trovi la versione attiva, la data dell’ultimo controllo riuscito e l’interruttore degli aggiornamenti automatici. Puoi usare **Cerca sul GitHub ufficiale** o importare un pacchetto JSON firmato anche offline. L’app verifica firma, checksum, compatibilità e progressione della versione prima di attivare il pacchetto. Il backup include le versioni installate.

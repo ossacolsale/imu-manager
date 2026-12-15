@@ -69,7 +69,7 @@ La cache pubblica conserva indici, documenti originali, digest e date con proven
 
 ## Verifiche mirate
 
-Per la v0.5.2 le regressioni verificano Milano a €0 per inagibilità e a €328 per il contratto studenti, la particella esente a Torino, il saldo da €114 al cambio di quota, il titolo della delibera tardiva, il saldo da €560 dopo l’aggiornamento della cache e il blocco circoscritto di Brescia. Le prove Flutter coprono firma, integrità, downgrade, avvio senza connessione, cambio d’anno, migrazione, ripristino, PDF F24, F24A0 e F24Q. Una nuova annualità sintetica è stata attivata tramite il solo pacchetto di prova. Il pacchetto pubblico v2 copre il 2025 e il 2026.
+Per la v0.5.2 le regressioni verificano Milano a €0 per inagibilità e a €328 per il contratto studenti, la particella esente a Torino, il saldo da €114 al cambio di quota, il titolo della delibera tardiva, il saldo da €560 dopo l’aggiornamento della cache e il blocco circoscritto di Brescia. Le prove Flutter coprono firma, integrità, downgrade, avvio senza connessione, cambio d’anno, migrazione, ripristino, PDF F24, F24A0 e F24Q. Una nuova annualità sintetica è stata attivata tramite il solo pacchetto di prova. Il pacchetto pubblico v2 usato per queste verifiche copre il 2025 e il 2026. Il pacchetto ufficiale v3 della v0.6.0 mantiene entrambe le annualità.
 
 I vettori Rust confrontano i risultati con importi indipendenti per saldo, acconti mancanti e parziali, detrazione e pertinenza, gruppo D, terreni e aree, soglie, quote concatenate e ravvedimento attraverso un cambio di tasso. Sul portale MEF è stato verificato Palermo, con prospetto 2025, assenza del prospetto 2026, proroga e rilettura offline della cache.
 
